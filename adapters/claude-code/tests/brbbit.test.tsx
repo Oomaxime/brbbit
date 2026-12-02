@@ -1,6 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { layoutOf, whereIs } from '../hooks/layout'
+import type { MatchView } from '../hooks/protocol'
+
 const BAND = {
   plugin: 'brbbit',
   component: 'AbovePrompt',
@@ -31,18 +34,9 @@ const TURN_DONE = {
   reason: 'answer',
 } as const
 
-// Where things stand in what `hooks/board.tsx` draws: the board first, a row
-// of strokes and then a cell every two rows; beside the first cells, after a
-// gap, `bot · 2 players` and under it `easy · medium · hard`.
-const AT = {
-  cell: (row: number, column: number) => ({ x: [2, 6, 10][column] ?? 0, y: 1 + row * 2 }),
-  bot: { x: 18, y: 1 },
-  twoPlayers: { x: 25, y: 1 },
-  hard: { x: 34, y: 2 },
-}
-
 // Nothing sits beneath the plugin in a test: these hooks stand for the engine.
-const world = (on: On) => {
+// `kept` is what an earlier session left in the mod's storage.
+const world = (on: On, kept: Record<string, unknown> = {}) => {
   on('command.register', () => ({ value: { command: 'brb' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', () => ({ turnId: 'turn-1' }))
@@ -50,12 +44,27 @@ const world = (on: On) => {
   on('ui.toast', () => ({ value: undefined }))
   // The real engine.wasm, as the mod read it from its own folder.
   on('wasm.compile', (_, e) => ({ value: { base64: e.base64 } }))
-  mock.store(on)
+  mock.store(on, kept)
 
   return mock.clock(on)
 }
 
-/** A mark as the mod's own drawing shows it, or as the Buttons' fallback does. */
+type Found = { type: string; key: string | undefined; text: string; props: Record<string, unknown> }
+type Drawing = { find: (query: { type: string }) => Promise<Found | undefined> }
+
+/**
+ * Where to point to press a part of the board the mod draws itself, by the id
+ * the drawing gives it (`cell:4`, `set:level:hard`). Asked of the layout, so
+ * no test knows a column number.
+ */
+const at = async (ui: Drawing, id: string) => {
+  const board = await ui.find({ type: 'Client' })
+  const view = board?.props.props as MatchView
+
+  return whereIs(layoutOf(view, { hover: null, cursor: null }), id)
+}
+
+/** A mark as either drawing shows it. */
 const mark = (glyph: string) => ({ type: 'Text', text: new RegExp(`^ +${glyph} +$`) }) as const
 
 test('/brb opens the board and /brb again closes it', async ($, on) => {
@@ -85,21 +94,22 @@ test('a click plays the cell, and the pointer shows the mark it would place', as
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   const drawn = async (glyph: string) => (await ui.find({ in: 'board', ...mark(glyph) }))?.props
+  const center = await at(ui, 'cell:4')
 
   // A click on a rule, on the strokes or outside the board plays nothing.
-  await ui.pointer({ type: 'down', button: 'left', x: 2, y: 2 })
-  await ui.pointer({ type: 'down', button: 'left', x: 2, y: 0 })
+  await ui.pointer({ type: 'down', button: 'left', x: center.x, y: center.y + 1 })
+  await ui.pointer({ type: 'down', button: 'left', x: center.x, y: 0 })
   await ui.pointer({ type: 'down', button: 'left', x: -3, y: 9 })
   expect(await drawn('X')).toBeUndefined()
 
   // Over a free cell: an X in plain weight, neither a standing mark nor an
   // inverted bar.
-  await ui.pointer({ type: 'move', ...AT.cell(1, 1) })
+  await ui.pointer({ type: 'move', ...center })
   expect(await drawn('X')).toMatchObject({ color: 'claude' })
   expect((await drawn('X'))?.bold).toBeFalsy()
   expect((await drawn('X'))?.inverse).toBeFalsy()
 
-  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  await ui.pointer({ type: 'down', button: 'left', ...center })
   expect((await drawn('X'))?.bold).toBe(true)
   expect(await drawn('O')).toBeUndefined()
 
@@ -128,7 +138,7 @@ test('once clicked, the arrows, Enter and the digits play too', async ($, on) =>
 
   // Two players, so the next presses are not answered by a bot: `9` plays
   // the last cell of a fresh board. It is a new game, so O moves first.
-  await ui.pointer({ type: 'down', button: 'left', ...AT.twoPlayers })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:local')) })
   await ui.key({ key: '9' })
   expect((await drawn('O'))?.bold).toBe(true)
   expect(await ui.find({ in: 'board', type: 'Text', text: /X to move/ })).toBeDefined()
@@ -141,14 +151,14 @@ test('opening by hand is always a new game', async ($, on) => {
   await $.command.run(BRB)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
   await clock.advance(1000)
   expect(await ui.find({ in: 'board', ...mark('X') })).toBeDefined()
 
   await $.command.run(BRB)
   await $.command.run(BRB)
-  // No mark stands on the fresh board. The pointer has not moved, so the cell
-  // it is over, free again, shows the mark a press would place: not in bold.
+  // No mark stands on the fresh board, and the bot, whose game it is to
+  // open, has not played yet.
   expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
   expect(await ui.find({ in: 'board', ...mark('O') })).toBeUndefined()
   await ui.unmount()
@@ -191,15 +201,15 @@ test('a finished game gives way to the next by itself', async ($, on) => {
     (await ui.find({ in: 'board', type: 'Text', text: new RegExp(`^${text}$`) }))?.props
 
   // Two players on one keyboard: no bot between the presses, and no level.
-  await ui.pointer({ type: 'down', button: 'left', ...AT.twoPlayers })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:local')) })
   expect((await word('2 players'))?.bold).toBe(true)
   expect(await word('hard')).toBeUndefined()
 
   // This is the second game, so O moves first: it takes the top row while X
   // plays below.
   expect(await word('O to move')).toBeDefined()
-  for (const [row, column] of [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]] as const) {
-    await ui.pointer({ type: 'down', button: 'left', ...AT.cell(row, column) })
+  for (const cell of [0, 3, 1, 4, 2]) {
+    await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, `cell:${cell}`)) })
     await clock.settle()
   }
   expect((await word('O wins'))?.bold).toBe(true)
@@ -207,10 +217,10 @@ test('a finished game gives way to the next by itself', async ($, on) => {
   expect((await ui.find({ in: 'board', ...mark('O') }))?.props.inverse).toBe(true)
 
   await clock.advance(3000)
-  expect(await word('O wins')).toBeUndefined()
   // A fresh board, and the first move has changed hands again: nothing
   // stands on it, and the cell still under the pointer shows the X a press
   // would place, not in bold.
+  expect(await word('O wins')).toBeUndefined()
   expect(await word('X to move')).toBeDefined()
   expect(await ui.find({ in: 'board', ...mark('O') })).toBeUndefined()
   expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
@@ -230,17 +240,38 @@ test('a click on a word sets the level, and the mode already chosen changes noth
 
   expect((await word('medium'))?.bold).toBe(true)
   // Under the pointer, a word that is not chosen is underlined.
-  await ui.pointer({ type: 'move', ...AT.hard })
+  await ui.pointer({ type: 'move', ...(await at(ui, 'set:level:hard')) })
   expect((await word('hard'))?.underline).toBe(true)
 
-  await ui.pointer({ type: 'down', button: 'left', ...AT.hard })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:level:hard')) })
   expect((await word('hard'))?.bold).toBe(true)
   expect((await word('medium'))?.bold).toBeFalsy()
 
   // `bot` is already chosen: a click on it does not start the game over.
-  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
-  await ui.pointer({ type: 'down', button: 'left', ...AT.bot })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:bot')) })
   expect(await ui.find({ in: 'board', ...mark('X') })).toBeDefined()
+  await ui.unmount()
+})
+
+test('what an earlier session kept is found again', async ($, on) => {
+  // The engine's profile, as the mod stored it whole in an earlier session.
+  const clock = world(on, {
+    profile: { mode: 'local', level: 'hard', wins: 4, losses: 1 },
+    auto: false,
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // `/brb off` was kept: a turn does not open the board.
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.turn.start({ text: 'refactor this', turnId: 'turn-1' })
+  await clock.advance(10_000)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+
+  // And the game opens between two players, as the last one was played.
+  await $.command.run(BRB)
+  const chosen = await ui.find({ in: 'board', type: 'Text', text: /^2 players$/ })
+  expect(chosen?.props.bold).toBe(true)
   await ui.unmount()
 })
 
@@ -256,7 +287,7 @@ test('the board opens a few seconds into a turn and steps aside when Claude is d
 
   await clock.advance(3000)
   expect(await ui.find({ type: 'Client' })).toBeDefined()
-  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
   await clock.advance(1000)
 
   await $.turn.complete(TURN_DONE)
@@ -327,7 +358,7 @@ test('where the mod cannot draw the board itself, the cells and words are button
   const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
   await ui.press({ key: 'cell-4' })
   expect(await ui.find(mark('X'))).toBeDefined()
-  // No cell takes a press while the bot is thinking.
+  // No cell takes a press while the bot is to move.
   expect(await ui.find({ key: 'cell-0' })).toBeUndefined()
   await clock.advance(1000)
   expect(await ui.find(mark('O'))).toBeDefined()

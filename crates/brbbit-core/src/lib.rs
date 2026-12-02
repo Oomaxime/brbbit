@@ -5,13 +5,18 @@
 //! back with every request, so the same code runs natively and as
 //! WebAssembly, and a server can replay a client's moves to check them.
 //!
-//! Hosts talk to it through [`handle`], JSON in and JSON out. To add a game,
-//! implement [`game::Game`] and list it in [`games`].
+//! Hosts talk to it through [`handle`], JSON in and JSON out.
+//!
+//! To add a game, implement [`game::Game`] and list it in [`games`]. Its bot
+//! comes from [`search`], given the game's moves; how a game is played in a
+//! host (against the bot or between two people, who opens, what follows the
+//! end) is [`session`]'s. Neither needs writing again for a new game.
 
 pub mod game;
 pub mod games;
 pub mod protocol;
 pub mod rng;
 pub mod search;
+pub mod session;
 
 pub use protocol::handle;

@@ -20,6 +20,19 @@ pub enum Level {
     Hard,
 }
 
+impl Level {
+    pub const ALL: [Level; 3] = [Level::Easy, Level::Medium, Level::Hard];
+
+    /// The level's name, as a host shows it and sends it back.
+    pub fn word(self) -> &'static str {
+        match self {
+            Level::Easy => "easy",
+            Level::Medium => "medium",
+            Level::Hard => "hard",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Status {
@@ -41,12 +54,13 @@ pub struct Setup {
     pub first: Player,
 }
 
-/// What a host draws. It says nothing of terminals or pixels: each host
-/// renders it with its own widgets, so a new game needs no host code.
+/// A position as a game shows it. It says nothing of terminals or pixels:
+/// [`crate::session`] turns it into what a host draws, and each host renders
+/// that with its own widgets.
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
     pub status: Status,
-    /// Moves played so far. Hosts use it to tell a stale view from a fresh one.
+    /// Moves played so far.
     pub turn: u32,
     pub board: Board,
     /// One line about the position, in the game's own terms ("X to move").
@@ -126,6 +140,7 @@ pub struct GameInfo {
 pub trait DynGame: Sync {
     fn info(&self) -> GameInfo;
     fn new_game(&self, setup: Setup, seed: u64) -> Result<(Value, View), String>;
+    fn view(&self, state: &Value) -> Result<View, String>;
     fn act(&self, state: Value, action: Value) -> Result<(Value, View), String>;
     fn bot(&self, state: Value, level: Level, seed: u64) -> Result<Option<Value>, String>;
 }
@@ -167,6 +182,10 @@ impl<G: Game> DynGame for Erased<G> {
     fn new_game(&self, setup: Setup, seed: u64) -> Result<(Value, View), String> {
         let state = G::new_game(&setup, &mut Rng::new(seed))?;
         Ok((save(&state)?, G::view(&state)))
+    }
+
+    fn view(&self, state: &Value) -> Result<View, String> {
+        Ok(G::view(&load::<G>(state.clone())?))
     }
 
     fn act(&self, state: Value, action: Value) -> Result<(Value, View), String> {
