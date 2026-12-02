@@ -10,6 +10,14 @@ turn.
 The first game is tic-tac-toe where each player holds at most three marks:
 place a fourth and your oldest one leaves the board, so there is never a draw.
 
+## Install
+
+In Claude Code, type this at the prompt:
+
+```
+/plugin install brbbit --marketplace Oomaxime/brbbit
+```
+
 ## Play
 
 - Click a free cell to play. The pointer shows the mark you would place.

@@ -96,20 +96,24 @@ install.
 ## How it is built
 
 ```
-crates/brbbit-core     the rules, the bot and the view of each game, in Rust
+crates/brbbit-core     the engine, in Rust: the rules of each game, the bot,
+                       and how a game is played
 crates/brbbit-wasm     the same engine as a WebAssembly module
-adapters/claude-code   the Claude Code mod: draws the view, sends back moves
+adapters/claude-code   the Claude Code mod: draws the board, sends back
+                       what was pressed, waits when asked
 ```
 
-The engine keeps nothing between calls. A host holds a game's state as JSON
-and hands it back with each request, and the engine answers the next state and
-a view to draw. That gives three things:
+The engine keeps nothing between calls. A host stores the match it is handed
+and passes it back with each request; the engine answers the next match, a
+view to draw, and what to wait for before asking again. That gives three
+things:
 
 - **One engine for every coding agent.** The WebAssembly module has no imports,
-  so any plugin system that runs JavaScript can load it. An adapter is a thin
-  layer that draws the view with the host's own widgets.
-- **A new game needs no adapter code.** The view describes a board of cells,
-  not tic-tac-toe.
+  so any plugin system that runs JavaScript can load it. Whose turn it is,
+  when the bot answers and who opens the next game are all decided in the
+  engine, so an adapter only draws and waits.
+- **A new game is one Rust file.** It states its rules and its moves; the bot's
+  search and everything about how a game is played are shared.
 - **Moves can be checked elsewhere.** The engine refuses any move or state the
   rules could not have produced, so a server can replay a game with the same
   code.
