@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::game::{Board, Cell, Game, Ghost, Level, Player, Status, View};
+use crate::game::{Board, Cell, Game, Ghost, Level, Player, Setup, Status, View};
 use crate::rng::Rng;
 
 pub const CELLS: u8 = 9;
@@ -73,13 +73,16 @@ impl Game for TicTacToe {
     type State = State;
     type Action = Action;
 
-    fn new_game(_rng: &mut Rng) -> State {
-        State {
+    fn new_game(setup: &Setup, _rng: &mut Rng) -> Result<State, String> {
+        if setup.first >= Self::PLAYERS {
+            return Err("there is no such seat".into());
+        }
+        Ok(State {
             marks: [Vec::new(), Vec::new()],
-            to_move: 0,
+            to_move: setup.first,
             turn: 0,
             winner: None,
-        }
+        })
     }
 
     fn check(state: &State) -> Result<(), String> {
@@ -333,7 +336,7 @@ mod tests {
     use super::*;
 
     fn play(cells: &[u8]) -> State {
-        let mut state = TicTacToe::new_game(&mut Rng::new(0));
+        let mut state = TicTacToe::new_game(&Setup::default(), &mut Rng::new(0)).unwrap();
         for &cell in cells {
             TicTacToe::apply(&mut state, &Action { cell }).unwrap();
         }
@@ -437,7 +440,7 @@ mod tests {
     fn the_bot_only_plays_open_cells_and_stops_when_the_game_is_over() {
         for seed in 0..50 {
             let mut rng = Rng::new(seed);
-            let mut state = TicTacToe::new_game(&mut rng);
+            let mut state = TicTacToe::new_game(&Setup::default(), &mut rng).unwrap();
             for _ in 0..40 {
                 let level = [Level::Easy, Level::Medium][state.to_move as usize];
                 let Some(action) = TicTacToe::bot(&state, level, &mut rng) else {
@@ -458,7 +461,7 @@ mod tests {
         let mut wins = [0, 0];
         for seed in 0..games {
             let mut rng = Rng::new(seed.wrapping_mul(7919) + 1);
-            let mut state = TicTacToe::new_game(&mut rng);
+            let mut state = TicTacToe::new_game(&Setup::default(), &mut rng).unwrap();
             let a_seat = (seed % 2) as Player;
             for _ in 0..80 {
                 let level = if state.to_move == a_seat { a } else { b };

@@ -20,18 +20,6 @@ turn.
 It is drawn to pass for a part of Claude Code: no frame, no title, nothing to
 learn first.
 
-BRBbit is an early prototype: one game, in Claude Code. More games and more
-coding agents are where it is going, and [you can help](#contributing).
-
-## The game: tic-tac-toe with three marks
-
-Each player holds at most three marks. When you place a fourth, your oldest
-mark leaves the board. The board never fills, so there is no draw: play goes on
-until someone lines up their three.
-
-The mark that will leave on its owner's next move is drawn faint. It still
-holds its cell until that move is made.
-
 ## Install
 
 In Claude Code, type this at the prompt:
@@ -48,9 +36,9 @@ user. BRBbit is active at once, and in every session you start after.
   **Add marketplace** with `Oomaxime/brbbit`, then **Add plugin**.
 - To remove it: `/plugin uninstall brbbit@brbbit`.
 
-You need [Claude Code](https://claude.com/claude-code) with mods. The mod API
-is in early access and may change between releases; BRBbit was built against
-Claude Code 2.1.333.
+You need [Claude Code](https://claude.com/claude-code) 2.1.275 or later, with
+mods. The mod API is in early access and may change between releases; BRBbit
+was built against Claude Code 2.1.333.
 
 ## Play
 
@@ -66,7 +54,44 @@ it closes when Claude hands the turn back.
   `/brbbit` does the same.
 - `/brb off` stops the board opening by itself, and `/brb on` brings that back.
 
-A finished game starts the next one by itself.
+A finished game starts the next one by itself, and the first move changes
+hands with every game.
+
+## The game: tic-tac-toe with three marks
+
+Each player holds at most three marks. When you place a fourth, your oldest
+mark leaves the board. The board never fills, so there is no draw: play goes on
+until someone lines up their three.
+
+The mark that will leave on its owner's next move is drawn faint. It still
+holds its cell until that move is made.
+
+## What it can do on your machine
+
+Nothing beyond the game. It keeps the game in progress, your level and your
+score in Claude Code's own storage, and sends nothing anywhere. It reads no
+file, runs no program and never reaches the network.
+
+That is checked, not just promised: the project's CI fails if a change makes
+BRBbit ask Claude Code for anything more. [SECURITY.md](SECURITY.md) has the
+details.
+
+## Where it is going
+
+BRBbit is an early prototype: one game, in Claude Code. Next:
+
+- More games.
+- Other coding agents, such as Pi and OpenCode.
+- Playing against another person online.
+
+---
+
+# For contributors
+
+Ideas, bug reports, new games and adapters for other coding agents are all
+welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to get a change merged,
+step by step. Work lands on the `develop` branch; `main` holds what people
+install.
 
 ## How it is built
 
@@ -109,27 +134,6 @@ cargo test                                   # the engine
 straight from a clone. Rebuild it whenever the engine changes. The build runs
 in a pinned container, so it needs Docker, and it gives the same file on every
 machine: CI rebuilds the module and refuses a committed file that differs.
-
-## Where it is going
-
-- More games on the same engine.
-- Adapters for other coding agents, such as Pi and OpenCode.
-- Playing against another person online.
-
-## What it can do on your machine
-
-Nothing beyond the game. The engine is WebAssembly with no imports, so it
-cannot touch files, the network or other programs. The mod asks Claude Code
-only for a timer, its own command, its own state, drawing and loading the
-engine, and CI fails if a change makes it ask for more. [SECURITY.md](SECURITY.md)
-has the details.
-
-## Contributing
-
-Ideas, bug reports, new games and new adapters are all welcome.
-[CONTRIBUTING.md](CONTRIBUTING.md) says how the code is laid out and how to
-get a change merged. Work lands on the `develop` branch; `main` holds what
-people install.
 
 ## License
 

@@ -8,7 +8,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::game::Level;
+use crate::game::{Level, Player, Setup};
 use crate::games;
 
 #[derive(Deserialize)]
@@ -16,11 +16,14 @@ use crate::games;
 enum Request {
     /// The games on offer.
     Games,
-    /// A fresh game: its state and first view.
+    /// A fresh game: its state and first view. `first` is the seat that
+    /// moves first, 0 when left out.
     New {
         game: String,
         #[serde(default)]
         seed: u64,
+        #[serde(default)]
+        first: Player,
     },
     /// One move: the next state and view.
     Act {
@@ -56,8 +59,12 @@ fn answer(request: &str) -> Result<Value, String> {
             let list: Vec<_> = games::ALL.iter().map(|game| game.info()).collect();
             json!({ "ok": true, "games": list })
         }
-        Request::New { game: id, seed } => {
-            let (state, view) = game(&id)?.new_game(seed)?;
+        Request::New {
+            game: id,
+            seed,
+            first,
+        } => {
+            let (state, view) = game(&id)?.new_game(Setup { first }, seed)?;
             json!({ "ok": true, "state": state, "view": view })
         }
         Request::Act {
@@ -119,9 +126,23 @@ mod tests {
     }
 
     #[test]
+    fn starts_with_the_seat_asked_for() {
+        let fresh = ask(json!({ "op": "new", "game": "tictactoe", "first": 1 }));
+        assert_eq!(fresh["view"]["status"]["toMove"], 1);
+        // The first mark on the board is then an O.
+        let moved = ask(json!({
+            "op": "act", "game": "tictactoe", "state": fresh["state"], "action": { "cell": 4 },
+        }));
+        assert_eq!(moved["view"]["board"]["cells"][4]["glyph"], "O");
+        assert_eq!(moved["view"]["status"]["toMove"], 0);
+    }
+
+    #[test]
     fn refuses_bad_input_without_panicking() {
         for request in [
             "not json".to_string(),
+            // A seat the game does not have.
+            json!({ "op": "new", "game": "tictactoe", "first": 2 }).to_string(),
             json!({ "op": "new", "game": "chess" }).to_string(),
             json!({ "op": "act", "game": "tictactoe", "state": {}, "action": {} }).to_string(),
             // Two marks on one cell: no game reaches this.
