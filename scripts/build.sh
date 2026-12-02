@@ -18,7 +18,17 @@ cd "$root"
 
 committed="adapters/claude-code/hooks/engine.wasm"
 target="wasm32-unknown-unknown"
-image="brbbit-build:1.91.0"
+
+# The compiler version is rust-toolchain.toml's. The container's image names
+# it too, with a digest that cannot be worked out from it, so the two are
+# checked against each other here instead of being trusted to stay in step.
+toolchain="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+image="brbbit-build:$toolchain"
+if ! grep -q "^FROM rust:$toolchain-" scripts/build.Dockerfile; then
+  echo "rust-toolchain.toml pins Rust $toolchain, but scripts/build.Dockerfile builds with another." >&2
+  echo "Change both together, then rebuild and commit the module." >&2
+  exit 1
+fi
 
 mode="install"
 where="container"

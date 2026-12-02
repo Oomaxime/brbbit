@@ -2,3 +2,5 @@
 .DS_Store
 # Written by Claude Code beside a loaded mod.
 adapters/claude-code/.claude-plugin/types/
+# Claude Code's own working files (worktrees of its agents, local settings).
+.claude/

@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::game::{Board, Cell, Game, Ghost, Level, Player, Setup, Status, View};
 use crate::rng::Rng;
+use crate::search::{self, Outcome, Strength};
 
 pub const CELLS: u8 = 9;
 pub const MAX_MARKS: usize = 3;
@@ -35,7 +36,6 @@ pub struct State {
     /// Each player's marks as cell numbers, oldest first.
     pub marks: [Vec<u8>; 2],
     pub to_move: Player,
-    pub turn: u32,
     pub winner: Option<Player>,
 }
 
@@ -69,6 +69,7 @@ impl Game for TicTacToe {
     const ID: &'static str = "tictactoe";
     const TITLE: &'static str = "Tic-Tac-Toe: three marks";
     const PLAYERS: u8 = 2;
+    const HAS_BOT: bool = true;
 
     type State = State;
     type Action = Action;
@@ -80,23 +81,44 @@ impl Game for TicTacToe {
         Ok(State {
             marks: [Vec::new(), Vec::new()],
             to_move: setup.first,
-            turn: 0,
             winner: None,
         })
     }
 
     fn check(state: &State) -> Result<(), String> {
-        let all: Vec<u8> = state.marks.iter().flatten().copied().collect();
-        let is_sound = state.to_move < 2
+        let refuse = || Err("that is no position of this game".into());
+        let [x, o] = &state.marks;
+        let all: Vec<u8> = x.iter().chain(o).copied().collect();
+
+        // Every mark on a cell of the board, no two on the same one.
+        let is_on_the_board = state.to_move < 2
             && state.winner.is_none_or(|winner| winner < 2)
-            && state.marks.iter().all(|marks| marks.len() <= MAX_MARKS)
+            && x.len() <= MAX_MARKS
+            && o.len() <= MAX_MARKS
             && all.iter().all(|&cell| cell < CELLS)
             && mask(&all).count_ones() as usize == all.len();
+        if !is_on_the_board {
+            return refuse();
+        }
 
-        if is_sound {
+        // Players move in turn, so they never differ by more than a mark, and
+        // the one who holds fewer is to move. A line is a win and nothing
+        // else is; the winner is whoever moved last.
+        let mover = state.to_move as usize;
+        let lined = [is_line(x), is_line(o)];
+        let is_in_turn = x.len().abs_diff(o.len()) <= 1
+            && match state.winner {
+                Some(winner) => mover == winner as usize && lined[mover] && !lined[1 - mover],
+                None => {
+                    lined == [false, false]
+                        && state.marks[mover].len() <= state.marks[1 - mover].len()
+                }
+            };
+
+        if is_in_turn {
             Ok(())
         } else {
-            Err("that is no position of this game".into())
+            refuse()
         }
     }
 
@@ -118,7 +140,6 @@ impl Game for TicTacToe {
             marks.remove(0);
         }
         marks.push(action.cell);
-        state.turn += 1;
 
         if is_line(marks) {
             state.winner = Some(player);
@@ -165,7 +186,6 @@ impl Game for TicTacToe {
 
         View {
             status,
-            turn: state.turn,
             board: Board {
                 rows: 3,
                 cols: 3,
@@ -176,71 +196,32 @@ impl Game for TicTacToe {
     }
 
     fn bot(state: &State, level: Level, rng: &mut Rng) -> Option<Action> {
-        choose(state, Strength::of(level), rng)
-    }
-}
-
-/// How well the bot plays: how many moves ahead it reads, its own included,
-/// and how many moves in a hundred it plays at random instead.
-#[derive(Clone, Copy)]
-struct Strength {
-    depth: u32,
-    blunders: u64,
-}
-
-impl Strength {
-    fn of(level: Level) -> Strength {
-        match level {
-            // Takes a win and blocks a threat it can see, four moves in five:
-            // a casual player who moves first wins about two games in three.
-            Level::Easy => Strength {
-                depth: 2,
-                blunders: 20,
-            },
-            Level::Medium => Strength {
-                depth: 3,
-                blunders: 0,
-            },
-            Level::Hard => Strength {
-                depth: HARD_DEPTH,
-                blunders: 0,
-            },
+        if state.winner.is_some() {
+            return None;
         }
+        search::choose(&Position::of(state), strength_of(level), rng).map(|cell| Action { cell })
     }
 }
 
-fn choose(state: &State, strength: Strength, rng: &mut Rng) -> Option<Action> {
-    if state.winner.is_some() {
-        return None;
+/// How well the bot plays at each level.
+fn strength_of(level: Level) -> Strength {
+    match level {
+        // Takes a win and blocks a threat it can see, four moves in five:
+        // a casual player who moves first wins about two games in three.
+        Level::Easy => Strength {
+            depth: 2,
+            blunders: 20,
+        },
+        Level::Medium => Strength {
+            depth: 3,
+            blunders: 0,
+        },
+        Level::Hard => Strength {
+            depth: HARD_DEPTH,
+            blunders: 0,
+        },
     }
-    let position = Position::of(state);
-    let open: Vec<u8> = position.open().collect();
-
-    if rng.chance(strength.blunders) {
-        return Some(Action {
-            cell: open[rng.below(open.len())],
-        });
-    }
-
-    let scored: Vec<(u8, i32)> = open
-        .iter()
-        .map(|&cell| (cell, position.score_of(cell, strength.depth)))
-        .collect();
-    let best = scored.iter().map(|&(_, score)| score).max()?;
-    let choices: Vec<u8> = scored
-        .iter()
-        .filter(|&&(_, score)| score == best)
-        .map(|&(cell, _)| cell)
-        .collect();
-
-    Some(Action {
-        cell: choices[rng.below(choices.len())],
-    })
 }
-
-/// A win is worth this much less one point per move it takes, so the search
-/// prefers the quickest win and the slowest loss.
-const WIN: i32 = 1_000;
 
 /// Far enough to see every forced win a person could set up, and still
 /// instant: at most six cells are taken, so a move has three to nine replies.
@@ -273,14 +254,18 @@ impl Position {
             taken | mask(&self.marks[player][..self.held[player]])
         })
     }
+}
 
-    fn open(&self) -> impl Iterator<Item = u8> {
+impl search::Position for Position {
+    /// The cell to mark.
+    type Move = u8;
+
+    fn moves(&self) -> impl Iterator<Item = u8> {
         let taken = self.taken();
         (0..CELLS).filter(move |cell| taken & (1 << cell) == 0)
     }
 
-    /// The position after the side to move marks `cell`, and whether that won.
-    fn play(&self, cell: u8) -> (Position, bool) {
+    fn play(&self, cell: u8) -> (Position, Outcome) {
         let mut next = *self;
         let player = self.to_move;
         let marks = &mut next.marks[player];
@@ -291,43 +276,13 @@ impl Position {
             marks[next.held[player]] = cell;
             next.held[player] += 1;
         }
-        let has_won = is_line(&marks[..next.held[player]]);
-        next.to_move = 1 - player;
-        (next, has_won)
-    }
-
-    /// What marking `cell` is worth to the side to move, reading `depth`
-    /// moves ahead in all, this one included.
-    fn score_of(&self, cell: u8, depth: u32) -> i32 {
-        let (next, has_won) = self.play(cell);
-        if has_won {
-            WIN
+        let outcome = if is_line(&marks[..next.held[player]]) {
+            Outcome::Wins
         } else {
-            -next.search(depth - 1, 1, -WIN, WIN)
-        }
-    }
-
-    /// Negamax with alpha-beta pruning: the best score the side to move can
-    /// force within `depth` moves, 0 where the search sees no end.
-    fn search(&self, depth: u32, ply: i32, mut alpha: i32, beta: i32) -> i32 {
-        if depth == 0 {
-            return 0;
-        }
-        let mut best = -WIN;
-        for cell in self.open() {
-            let (next, has_won) = self.play(cell);
-            let score = if has_won {
-                WIN - ply
-            } else {
-                -next.search(depth - 1, ply + 1, -beta, -alpha)
-            };
-            best = best.max(score);
-            alpha = alpha.max(score);
-            if alpha >= beta {
-                break;
-            }
-        }
-        best
+            Outcome::Continues
+        };
+        next.to_move = 1 - player;
+        (next, outcome)
     }
 }
 
@@ -347,8 +302,75 @@ mod tests {
         State {
             marks: [x.to_vec(), o.to_vec()],
             to_move,
-            turn: (x.len() + o.len()) as u32,
             winner: None,
+        }
+    }
+
+    #[test]
+    fn a_state_the_rules_could_not_produce_is_refused() {
+        let won = |winner| State {
+            winner,
+            ..state(&[0, 1, 2], &[3, 4], 0)
+        };
+        // Sound: X has just lined up the top row.
+        TicTacToe::check(&won(Some(0))).unwrap();
+
+        for (why, unsound) in [
+            ("a line that is not counted as a win", won(None)),
+            ("a win for the side without a line", won(Some(1))),
+            (
+                "a winner on an empty board",
+                State {
+                    winner: Some(1),
+                    ..state(&[], &[], 0)
+                },
+            ),
+            ("three marks to none", state(&[0, 1, 5], &[], 0)),
+            ("the side with more marks to move", state(&[0, 1], &[4], 0)),
+            ("two marks on one cell", state(&[0], &[0], 1)),
+            ("a cell off the board", state(&[9], &[], 1)),
+            ("four marks", state(&[0, 1, 5, 6], &[3, 4, 8], 1)),
+            ("a seat that does not exist", state(&[], &[], 2)),
+        ] {
+            assert!(TicTacToe::check(&unsound).is_err(), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_search_plays_by_the_same_rules() {
+        // The move rule is written twice: in `apply`, and in the packed form
+        // the search reads ahead with. Over random games they must agree on
+        // which cells can be played and on which move wins, and every state
+        // play reaches must pass `check`.
+        for seed in 0..60 {
+            let mut rng = Rng::new(seed);
+            let setup = Setup {
+                first: (seed % 2) as Player,
+            };
+            let mut state = TicTacToe::new_game(&setup, &mut rng).unwrap();
+
+            for _ in 0..40 {
+                TicTacToe::check(&state).unwrap();
+                if state.winner.is_some() {
+                    break;
+                }
+                let position = Position::of(&state);
+                let after = |cell| {
+                    let mut next = state.clone();
+                    TicTacToe::apply(&mut next, &Action { cell }).map(|()| next)
+                };
+                let allowed: Vec<u8> = (0..CELLS).filter(|&cell| after(cell).is_ok()).collect();
+                let mut offered: Vec<u8> = search::Position::moves(&position).collect();
+                offered.sort_unstable();
+                assert_eq!(offered, allowed);
+
+                for &cell in &allowed {
+                    let (_, outcome) = search::Position::play(&position, cell);
+                    let wins = after(cell).unwrap().winner.is_some();
+                    assert_eq!(outcome == Outcome::Wins, wins, "cell {cell}");
+                }
+                state = after(allowed[rng.below(allowed.len())]).unwrap();
+            }
         }
     }
 

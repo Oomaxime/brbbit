@@ -2,10 +2,10 @@
 
 Tiny games to play while your coding agent works.
 
-Claude says "brb" and goes off to work. A few seconds later a small board
-opens just above the prompt. You make a move, Claude keeps working, and when
-Claude is back the board steps aside, the game keeping its place for the next
-turn.
+Claude says "brb" and goes off to work. A small button appears just above the
+prompt. Press it and a board opens in its place: you make a move, Claude keeps
+working, and when Claude is back the board steps aside, the game keeping its
+place for the next turn.
 
 ```
     ╷   ╷
@@ -42,8 +42,16 @@ was built against Claude Code 2.1.333.
 
 ## Play
 
-Give Claude something to do. Three seconds into the turn the board opens, and
-it closes when Claude hands the turn back.
+Give Claude something to do. While it works, a button sits just above the
+prompt:
+
+```
+[ ▙▄▄▟ play ]
+```
+
+Click it and the board opens in its place. The board closes when Claude hands
+the turn back, and at the next turn the button brings your game back where you
+left it.
 
 - Click a free cell to play. The pointer shows the mark you would place.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
@@ -52,7 +60,7 @@ it closes when Claude hands the turn back.
   to change the level.
 - `/brb` opens or closes the board by hand, even while Claude is working.
   `/brbbit` does the same.
-- `/brb off` stops the board opening by itself, and `/brb on` brings that back.
+- `/brb off` takes the button away, and `/brb on` brings it back.
 
 A finished game starts the next one by itself, and the first move changes
 hands with every game.
@@ -70,7 +78,9 @@ holds its cell until that move is made.
 
 Nothing beyond the game. It keeps the game in progress, your level and your
 score in Claude Code's own storage, and sends nothing anywhere. It reads no
-file, runs no program and never reaches the network.
+file, runs no program and never reaches the network. It is never handed what
+you ask Claude or what Claude answers: all it hears of your session is whether
+Claude is busy.
 
 That is checked, not just promised: the project's CI fails if a change makes
 BRBbit ask Claude Code for anything more. [SECURITY.md](SECURITY.md) has the
@@ -96,23 +106,27 @@ install.
 ## How it is built
 
 ```
-crates/brbbit-core     the rules, the bot and the view of each game, in Rust
+crates/brbbit-core     the engine, in Rust: the rules of each game, the bot,
+                       and how a game is played
 crates/brbbit-wasm     the same engine as a WebAssembly module
-adapters/claude-code   the Claude Code mod: draws the view, sends back moves
+adapters/claude-code   the Claude Code mod: draws the board, sends back
+                       what was pressed, waits when asked
 ```
 
-The engine keeps nothing between calls. A host holds a game's state as JSON
-and hands it back with each request, and the engine answers the next state and
-a view to draw. That gives three things:
+The engine keeps nothing between calls. A host stores the match it is handed
+and passes it back with each request; the engine answers the next match, a
+view to draw, and what to wait for before asking again. That gives three
+things:
 
 - **One engine for every coding agent.** The WebAssembly module has no imports,
-  so any plugin system that runs JavaScript can load it. An adapter is a thin
-  layer that draws the view with the host's own widgets.
-- **A new game needs no adapter code.** The view describes a board of cells,
-  not tic-tac-toe.
-- **Moves can be checked elsewhere.** The engine refuses any move or state the
-  rules could not have produced, so a server can replay a game with the same
-  code.
+  so any plugin system that runs JavaScript can load it. Whose turn it is,
+  when the bot answers and who opens the next game are all decided in the
+  engine, so an adapter only draws and waits.
+- **A new game is one Rust file.** It states its rules and its moves; the bot's
+  search and everything about how a game is played are shared.
+- **Moves can be checked elsewhere.** The engine checks every state it is
+  handed and refuses a move the rules do not allow, so a server can replay a
+  game with the same code.
 
 The bot is a game-tree search (negamax with alpha-beta pruning). It reads two,
 three or ten moves ahead depending on the level and answers in a few

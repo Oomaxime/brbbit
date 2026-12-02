@@ -16,6 +16,16 @@ BRBbit has two parts, and they are held to different rules.
   the engine. CI asks Claude Code's own validator what the mod uses and fails
   if anything is not on that list.
 
+**The conversation never reaches the mod.** It is not handed what you ask
+Claude, what Claude answers or what a tool does. To offer a game while Claude
+works, it is told whether Claude is working and nothing else: one signal that
+says busy, waiting or idle, and a yes or no with each drawing. The events that
+do carry the conversation are named in the same file,
+under `never`, and CI fails if the mod hears one of them, even where someone
+has added it to the list. The one thing about your work that the mod is handed
+is the path of the folder the session started in, which Claude Code gives
+every mod at start. BRBbit does not read it.
+
 So a change that made BRBbit read your files or call a server could not be
 merged without the list changing in plain sight, and `main`, the branch people
 install from, only moves through a reviewed pull request with green CI.
@@ -34,10 +44,12 @@ lets someone do. You will get an answer there.
 
 Worth reporting this way:
 
-- A request that makes the engine panic, loop, or accept a position the rules
-  could not have produced. The engine takes states and actions from hosts, and
-  one day from other players.
+- A request that makes the engine panic or loop, or a move it accepts that the
+  rules do not allow. The engine takes states and actions from hosts, and one
+  day from other players, and checks each state it is handed before using it.
 - A way for the mod to do something `capabilities.json` does not list without
+  failing the check.
+- A way for the mod to be handed a prompt, an answer or a tool call without
   failing the check.
 - A way to get a module into the repository that is not what the source
   compiles to.

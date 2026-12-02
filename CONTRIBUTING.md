@@ -52,37 +52,102 @@ claude --plugin-dir adapters/claude-code     # play it: type /brb
 ## How the code is laid out
 
 ```
-crates/brbbit-core     rules, bots and views; no I/O, no state between calls
+crates/brbbit-core/src
+  game.rs        what a game is: the Game trait, and the board a game shows
+  games/         one file a game: its rules, its view, its search position
+  search.rs      the bot: a game-tree search any two-sided game can use
+  session.rs     how a game is played: bot or two players, who opens, what
+                 follows a move, the score
+  protocol.rs    the one door in: JSON requests, JSON replies
 crates/brbbit-wasm     the engine's three WebAssembly exports
 adapters/claude-code   the Claude Code mod
+  hooks/register.tsx   the wiring to Claude Code: when the button and the
+                       board show
+  hooks/play.tsx       the play button the mod draws itself
+  hooks/offer.ts       what that button reads, for its two drawings
+  hooks/session.ts     stores what the engine answers, waits when it asks
+  hooks/layout.ts      where everything stands in the drawing
+  hooks/board.tsx      the board the mod draws itself
+  hooks/buttons.tsx    the same board with Buttons, where it cannot
 scripts/build.sh       builds engine.wasm and copies it into each adapter
 ```
 
-Two rules keep the project portable:
+Three rules keep the project portable:
 
 - **Rules live in the engine.** An adapter never decides whether a move is
-  legal or who won. It draws the view it is given and sends back the action
-  found on the cell that was pressed.
-- **Adapters stay thin.** Anything every harness would need belongs in the
-  engine, where it is written once.
+  legal or who won.
+- **So does how a game is played.** Whose turn it is, when the bot answers,
+  who opens the next game: `session.rs` decides, and tells the adapter what to
+  wait for. An adapter that grows an `if` about the game is a sign something
+  belongs in the engine.
+- **Adapters stay thin.** They draw the view they are given, send back what
+  was pressed, and wait when asked. Anything every harness would need is
+  written once, in Rust.
 
 ### Adding a game
 
+A two-sided board game needs one new file and one line.
+
 1. Add a module under `crates/brbbit-core/src/games/` that implements the
    `Game` trait from `game.rs`: a state, an action, `new_game`, `check`,
-   `apply`, `view`, and `bot` if the game has an opponent.
-2. List it in `ALL` in `games/mod.rs`.
-3. Test the rules in the module, as `tictactoe.rs` does. `check` must refuse
-   any state the rules could not produce, because states come back from hosts.
+   `apply` and `view`. States come back from hosts, so `check` must refuse
+   one that breaks what always holds in the game: a piece off the board, a
+   win nobody made, the wrong side to move.
+2. For its bot, implement `search::Position` for a small copyable form of the
+   state: the moves from a position, what each one leads to, and, for a game
+   too long to read to its end, how good a position looks. `search::choose`
+   does the rest; map the three levels to a depth and a share of random moves,
+   as `tictactoe.rs` does, and set `HAS_BOT`. Order the moves best first: the
+   search prunes far more.
+3. List the game in `ALL` in `games/mod.rs`.
+4. Test the rules in the module, as `tictactoe.rs` does. The move rule is now
+   written twice, in `apply` and in the search's position: copy
+   `the_search_plays_by_the_same_rules`, which plays random games and fails
+   the moment the two disagree.
+
+The session, the protocol and the mod need no change for the game to be
+played: they deal in boards of cells, not in any one game. What is not there
+yet, because one game did not need it:
+
+- **Choosing a game.** The engine opens the first game in `ALL`; the `open`
+  request already takes a game's id, but nothing lets a person pick one. The
+  form is settled, and waits for a second game: one more line of words beside
+  the board, like the mode and the level (`tic-tac-toe · connect 4`), with the
+  last game played opening first. It belongs in the engine's view, as one
+  more setting, so that no adapter has to change. Not a menu to go through
+  before each game: that is a click in the way every time.
+- **Boards taller than a few rows.** The mod draws a rule between every two
+  rows, which suits three rows and not six.
+- **A budget for the search.** It reads a fixed number of moves ahead. A game
+  with many moves a turn will need a limit on time or on positions visited.
+- **A piece that lands somewhere else.** Under the pointer, a cell shows the
+  mark a press would put on that cell. In a game where you press a column and
+  the piece drops to the bottom, the hint would show in the wrong place.
+- **Draws against the bot.** The session scores them and announces them, but
+  no game has had one yet, so that path has only been tried by hand.
+
+If your game needs one of these, open an issue first: it is a design
+decision more than a patch.
 
 ### Adding an adapter
 
 Create a folder under `adapters/`. Load `engine.wasm` and talk to it through
 its three exports (`brbbit_alloc`, `brbbit_dispatch`, `brbbit_free`), which are
-documented in `crates/brbbit-wasm/src/lib.rs`. Requests and replies are JSON;
-the operations are `games`, `new`, `act` and `bot`, described in
-`crates/brbbit-core/src/protocol.rs`. Add your adapter to `scripts/build.sh`
-so it receives the built module.
+documented in `crates/brbbit-wasm/src/lib.rs`. Requests and replies are JSON,
+described in `crates/brbbit-core/src/protocol.rs`:
+
+- `open` starts a game; `press` plays the cell a person pressed; `choose`
+  sets an option; `wake` hands back an effect once its pause is over.
+- Each answers a `match` and a `profile` to store and hand back untouched, a
+  `view` to draw, and `effects`: pauses to wait out. An adapter never needs to
+  know what an effect is for, only how long to wait.
+
+`adapters/claude-code/hooks/session.ts` is that whole loop in about 150 lines, and
+`hooks/protocol.ts` has the types. Those types are written by hand: if you
+change one in Rust, change it there too. The mod's tests run the real engine,
+so a mismatch on anything the mod uses fails them.
+
+Add your adapter to `scripts/build.sh` so it receives the built module.
 
 ### The committed WebAssembly module
 
@@ -115,8 +180,16 @@ not on that list.
 
 If your change needs something new, add it to the list in the same pull
 request and say why. A new entry is the first thing a reviewer looks at, and
-one that reads files, runs programs, reaches the network, or hears prompts or
-tool calls needs a very good reason.
+one that reads files, runs programs or reaches the network needs a very good
+reason.
+
+One thing is not open to that: the mod is never handed the conversation. The
+events that carry what a person types, what Claude answers or what a tool does
+are named in the same file, under `never`, and the check fails if the mod
+hears one, listed or not. To know that Claude is working, the mod hears
+`session.state`, which says busy, waiting or idle and nothing else. Playing
+online will one day need the network, and a mod that can reach a server must
+have nothing to tell it but the game.
 
 ### Trying someone else's change
 
