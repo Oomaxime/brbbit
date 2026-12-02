@@ -26,31 +26,30 @@ const BRB = {
   presentation: { isFullscreen: true, columns: 200 },
 } as const
 
-const TURN_DONE = {
-  answer: 'done',
-  durationMs: 9000,
-  isAborted: false,
-  turnId: 'turn-1',
-  reason: 'answer',
-} as const
+// The band as it is handed to the mod while a turn runs.
+const WORKING = { ...BAND, props: { ...BAND.props, isWorking: true } } as const
 
 // Nothing sits beneath the plugin in a test: these hooks stand for Claude
 // Code. `claudeCode` is all of it but the store and the clock, which a few
 // tests hold themselves.
-const claudeCode = (on: On) => {
+// `toasts` collects what the mod says in passing.
+const claudeCode = (on: On, toasts: string[] = []) => {
   on('command.register', () => ({ value: { command: 'brb' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('turn.start', () => ({ turnId: 'turn-1' }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
   // The real engine.wasm, as the mod read it from its own folder.
   on('wasm.compile', (_, e) => ({ value: { base64: e.base64 } }))
 }
 
 // The usual world: a store in memory, holding what an earlier session `kept`,
 // and a clock that moves only when the test moves it.
-const world = (on: On, kept: Record<string, unknown> = {}) => {
-  claudeCode(on)
+const world = (on: On, kept: Record<string, unknown> = {}, toasts: string[] = []) => {
+  claudeCode(on, toasts)
   mock.store(on, kept)
 
   return mock.clock(on)
@@ -312,14 +311,14 @@ test('a click on a word sets the level, and the mode already chosen changes noth
 test('what an earlier session kept is found again', async ($, on) => {
   // The engine's profile, as the mod stored it whole in an earlier session.
   const clock = world(on, {
-    profile: { mode: 'local', level: 'hard', wins: 4, losses: 1 },
+    profile: { mode: 'local', level: 'hard', scores: {} },
     auto: false,
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  // `/brb off` was kept: a turn does not open the board.
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await $.turn.start({ text: 'refactor this', turnId: 'turn-1' })
+  // `/brb off` was kept: Claude at work does not open the board.
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  await $.session.state({ status: 'busy' })
   await clock.advance(10_000)
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
 
@@ -331,11 +330,12 @@ test('what an earlier session kept is found again', async ($, on) => {
 })
 
 test('the board opens a few seconds into a turn and steps aside when Claude is done', async ($, on) => {
-  const clock = world(on)
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await $.turn.start({ text: 'refactor this', turnId: 'turn-1' })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  await $.session.state({ status: 'busy' })
   // Not at once: a quick answer should not make it flash.
   await clock.advance(1000)
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
@@ -345,27 +345,72 @@ test('the board opens a few seconds into a turn and steps aside when Claude is d
   await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
   await clock.advance(1000)
 
-  await $.turn.complete(TURN_DONE)
+  // Waiting on the person, for a permission say, is not being done.
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  expect(await ui.find({ type: 'Client' })).toBeDefined()
+
+  await $.session.state({ status: 'idle' })
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  // Someone in the middle of a game is told where it went.
+  expect(toasts).toEqual(['Claude is done. Your game keeps its place.'])
 
   // The next turn finds the game where it was left.
-  await $.turn.start({ text: 'and now the tests', turnId: 'turn-1' })
+  await $.session.state({ status: 'busy' })
   await clock.advance(4000)
-  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBe(true)
-  expect(await ui.find({ in: 'board', ...mark('O') })).toBeDefined()
+  expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
   await ui.unmount()
 })
 
-test('a turn that ends at once never opens the board', async ($, on) => {
+test('with only a background agent at work, the prompt is left alone', async ($, on) => {
   const clock = world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await $.turn.start({ text: 'hi', turnId: 'turn-1' })
+  // The session is busy, but no turn is running.
+  const idle = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.session.state({ status: 'busy' })
+  await clock.advance(10_000)
+  expect(await idle.find({ type: 'Client' })).toBeUndefined()
+  await idle.unmount()
+
+  // The moment a turn runs, the board is there: the wait is already over.
+  const working = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  expect(await working.find({ type: 'Client' })).toBeDefined()
+  await working.unmount()
+})
+
+test('a turn that ends at once never opens the board', async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  await $.session.state({ status: 'busy' })
   await clock.advance(1000)
-  await $.turn.complete(TURN_DONE)
+  await $.session.state({ status: 'idle' })
   await clock.advance(10_000)
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  // Nothing was on screen, so there is nothing to say.
+  expect(toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('each turn is given its own few seconds before the board opens', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  // A quick turn, then a second one a second later.
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  await $.session.state({ status: 'busy' })
+  await clock.advance(1000)
+  await $.session.state({ status: 'idle' })
+  await clock.advance(1000)
+  await $.session.state({ status: 'busy' })
+
+  // Three seconds after the first began, the second is only one second old.
+  await clock.advance(1500)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  await clock.advance(2000)
+  expect(await ui.find({ type: 'Client' })).toBeDefined()
   await ui.unmount()
 })
 
@@ -374,21 +419,27 @@ test('/brb off stops the board opening by itself, and /brb still opens it', asyn
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ ...BRB, args: 'off' })
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  await $.turn.start({ text: 'refactor this', turnId: 'turn-1' })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  await $.session.state({ status: 'busy' })
   await clock.advance(10_000)
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
 
-  // Opened by hand, it stays when the turn ends.
+  // Opened by hand, it stays when Claude is done.
   await $.command.run(BRB)
-  await $.turn.complete(TURN_DONE)
+  await $.session.state({ status: 'idle' })
   expect(await ui.find({ type: 'Client' })).toBeDefined()
 
-  await $.command.run({ ...BRB, args: 'on' })
+  // `/brb` closes what is on screen, and `/brb on` brings the opening back.
   await $.command.run(BRB)
-  await $.turn.start({ text: 'again', turnId: 'turn-1' })
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  await $.command.run({ ...BRB, args: 'on' })
+  await $.session.state({ status: 'busy' })
   await clock.advance(4000)
   expect(await ui.find({ type: 'Client' })).toBeDefined()
+
+  // And `/brb` closes it there too, though nobody opened it by hand.
+  await $.command.run(BRB)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
   await ui.unmount()
 })
 

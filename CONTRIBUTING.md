@@ -173,8 +173,16 @@ not on that list.
 
 If your change needs something new, add it to the list in the same pull
 request and say why. A new entry is the first thing a reviewer looks at, and
-one that reads files, runs programs, reaches the network, or hears prompts or
-tool calls needs a very good reason.
+one that reads files, runs programs or reaches the network needs a very good
+reason.
+
+One thing is not open to that: the mod is never handed the conversation. The
+events that carry what a person types, what Claude answers or what a tool does
+are named in the same file, under `never`, and the check fails if the mod
+hears one, listed or not. To know that Claude is working, the mod hears
+`session.state`, which says busy, waiting or idle and nothing else. Playing
+online will one day need the network, and a mod that can reach a server must
+have nothing to tell it but the game.
 
 ### Trying someone else's change
 

@@ -16,11 +16,14 @@ BRBbit has two parts, and they are held to different rules.
   the engine. CI asks Claude Code's own validator what the mod uses and fails
   if anything is not on that list.
 
-  One entry on that list deserves saying plainly. To open the board while
-  Claude works and close it afterwards, the mod is told when a turn starts and
-  when it ends, and what Claude Code hands it then includes your prompt and
-  Claude's answer. BRBbit reads one thing from it, whether the turn is the
-  main conversation's, and keeps or sends none of it.
+**The conversation never reaches the mod.** It is not handed what you ask
+Claude, what Claude answers or what a tool does. To open the board while
+Claude works, it hears one signal that says busy, waiting or idle and nothing
+else. The events that do carry the conversation are named in the same file,
+under `never`, and CI fails if the mod hears one of them, even where someone
+has added it to the list. The one thing about your work that the mod is handed
+is the path of the folder the session started in, which Claude Code gives
+every mod at start. BRBbit does not read it.
 
 So a change that made BRBbit read your files or call a server could not be
 merged without the list changing in plain sight, and `main`, the branch people
@@ -44,6 +47,8 @@ Worth reporting this way:
   rules do not allow. The engine takes states and actions from hosts, and one
   day from other players, and checks each state it is handed before using it.
 - A way for the mod to do something `capabilities.json` does not list without
+  failing the check.
+- A way for the mod to be handed a prompt, an answer or a tool call without
   failing the check.
 - A way to get a module into the repository that is not what the source
   compiles to.

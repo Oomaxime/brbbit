@@ -17,9 +17,11 @@ declare module 'claude-code' {
   interface PluginState {
     brbbit: {
       session: Shaped<Stored | null>
-      /** Whether the board shows above the prompt. */
-      isShown: boolean
-      /** Whether it opens by itself while Claude works; `/brb on` and `off` set it. */
+      /** Whether the board was opened with `/brb`, and so shows until closed. */
+      isOpenedByHand: boolean
+      /** Whether Claude has been busy long enough for the board to open by itself. */
+      isBusyLongEnough: boolean
+      /** Whether it opens by itself at all; `/brb on` and `off` set it. */
       isAuto: boolean
     }
   }

@@ -9,6 +9,9 @@
 # the mod makes and every event it hears, and this script compares that
 # report with the list: a change that reaches for something new fails here
 # until the list is changed too, in plain sight of the reviewer.
+#
+# The list also names what the mod must never hear: the events that carry the
+# conversation. Those fail here even when someone adds them to the list.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -56,10 +59,26 @@ if problems:
     print("If the change needs it, add it to that file and say why in the pull request.")
     sys.exit(1)
 
+
+def is_never(event):
+    return any(
+        event.startswith(name) if name.endswith(".") else event == name
+        for name in allowed["never"]["events"]
+    )
+
+
+private = sorted(event for event in events | set(allowed["events"]) if is_never(event))
+if private:
+    print("The mod must never be handed the conversation, and these events carry it:")
+    print("  " + ", ".join(private))
+    print("adapters/claude-code/capabilities.json says why, under \"never\".")
+    sys.exit(1)
+
 print("The mod stays within its capabilities.")
 print("  calls: " + ", ".join(sorted(calls)))
 print("  hears: " + ", ".join(sorted(events)))
 print("  gives the engine: " + (", ".join(sorted(imports)) or "nothing"))
+print("  and hears nothing of the conversation.")
 PY
 
 claude plugin test "$mod"

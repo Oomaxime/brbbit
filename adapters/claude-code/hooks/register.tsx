@@ -16,6 +16,14 @@
 // closes it by hand, at once even while a turn runs, and `/brb off` stops it
 // opening by itself.
 //
+// The mod is never handed a prompt, an answer or a tool call. To know that
+// Claude is working it hears `session.state`, which says busy, waiting or
+// idle and nothing else, and reads the band's own `isWorking`. The events
+// that carry the conversation (`turn.*`, `prompt.*`, `tool.*` and the like)
+// are named under `never` in `../capabilities.json`, and the check fails if
+// the mod hears one: a mod that may one day reach the network, to play
+// against someone, should have nothing to tell.
+//
 // On a terminal and in the desktop app `./board.tsx` draws the board and
 // hears the pointer; where a surface has no such module, or the band is too
 // narrow, `./buttons.tsx` draws it with Buttons. Nothing has a hotkey, so a
@@ -38,22 +46,31 @@ import {
 } from './session'
 
 /**
- * How far into a turn the board opens by itself: a quick answer should not
- * make it flash in and out.
+ * How long Claude must have been busy before the board opens by itself: a
+ * quick answer should not make it flash in and out.
  */
 const AUTO_DELAY_MS = 3000
 
-const isShown = atom({ plugin: 'brbbit', key: 'isShown' } as const, false)
+// The board shows for either of two reasons: it was opened by hand, or Claude
+// has been busy long enough and a turn is running.
+const isOpenedByHand = atom({ plugin: 'brbbit', key: 'isOpenedByHand' } as const, false)
+const isBusyLongEnough = atom({ plugin: 'brbbit', key: 'isBusyLongEnough' } as const, false)
+/** Whether the board opens by itself at all; `/brb on` and `off` set it. */
 const isAuto = atom({ plugin: 'brbbit', key: 'isAuto' } as const, true)
 
-// Module variables: a hot reload starts them over, which costs one automatic
-// opening at most. Whether Claude is working, and the timer that opens the
-// board if it still is a few seconds on.
-let isTurnRunning = false
+// Module variables: a hot reload starts them over, and Claude Code then says
+// again what the session is doing, which sets them right.
+let isIdle = true
+/** The wait before the board may open by itself. */
 let opening: Timer | undefined
+/**
+ * Whether a turn was running when the band was last drawn: the band is told,
+ * and nothing else here is.
+ */
+let isTurnRunning = false
 
-/** Shows the board on the game in progress, or on a new one if there is none. */
-const showBoard = async ($: EngineInterface) => {
+/** Makes sure there is a game to show: the one in progress, or a new one. */
+const readyGame = async ($: EngineInterface) => {
   const now = await gameIn($)
 
   if (now === null || now.view.isOver) {
@@ -61,13 +78,29 @@ const showBoard = async ($: EngineInterface) => {
   } else {
     await rearm($)
   }
-  await update($, isShown, () => true)
 }
 
-const openIfStillWorking = async ($: EngineInterface) => {
-  if (isTurnRunning && (await read($, isAuto))) {
-    await showBoard($)
+const openIfStillBusy = async ($: EngineInterface) => {
+  opening = undefined
+  if (!isIdle && (await read($, isAuto))) {
+    await readyGame($)
+    await update($, isBusyLongEnough, () => true)
   }
+}
+
+/**
+ * Whether the board is on screen, given whether a turn is running: opened by
+ * hand it always is; opened by Claude being at work, only during a turn. With
+ * nothing but a background agent at work, the prompt is the person's again.
+ */
+const isOnScreen = async ($: EngineInterface, isWorking: boolean) =>
+  (await read($, isOpenedByHand)) ||
+  (isWorking && (await read($, isAuto)) && (await read($, isBusyLongEnough)))
+
+/** Takes the board off the screen, whichever way it came to be there. */
+const close = async ($: EngineInterface) => {
+  await update($, isOpenedByHand, () => false)
+  await update($, isBusyLongEnough, () => false)
 }
 
 /** `/brb` and its alias: opens or closes the board, or sets whether it opens by itself. */
@@ -79,7 +112,7 @@ const runCommand = async ($: EngineInterface, e: CommandRunInput) => {
     await update($, isAuto, () => asked === 'on')
     await $.store.set('auto', asked === 'on')
     if (asked === 'off') {
-      await update($, isShown, () => false)
+      await close($)
     }
 
     return say(
@@ -89,15 +122,15 @@ const runCommand = async ($: EngineInterface, e: CommandRunInput) => {
     )
   }
 
-  if (await read($, isShown)) {
-    await update($, isShown, () => false)
+  if (await isOnScreen($, isTurnRunning)) {
+    await close($)
 
     return say('BRBbit is closed.')
   }
 
   // Opened by hand, it is a new game.
   await openGame($)
-  await update($, isShown, () => true)
+  await update($, isOpenedByHand, () => true)
 
   return say(
     (await read($, isAuto))
@@ -161,16 +194,40 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      forgetMoves()
-      isTurnRunning = true
+  // What the session is doing, and nothing of what is said in it.
+  on('session.state', async ($, e, next) => {
+    const wasIdle = isIdle
+    isIdle = e.status === 'idle'
+
+    if (isIdle) {
       opening?.cancel()
       opening = undefined
 
-      if ((await read($, isAuto)) && !(await read($, isShown))) {
+      // Claude has handed everything back: the board steps aside, the game
+      // stays. That is worth a word only to someone who was in the middle of
+      // one.
+      if (await read($, isAuto)) {
+        // Whether the turn was still running a moment ago is not asked: the
+        // band may have heard of its end before this hook did.
+        const wasUp = await isOnScreen($, true)
+        const now = await gameIn($)
+
+        await close($)
+        if (wasUp && movesPlayed() > 0 && now !== null && !now.view.isOver) {
+          $.ui.toast('Claude is done. Your game keeps its place.')
+        }
+      } else {
+        await update($, isBusyLongEnough, () => false)
+      }
+    } else {
+      if (wasIdle) {
+        forgetMoves()
+      }
+      // Busy, and not counting already: start the wait.
+      const isCounting = opening !== undefined || (await read($, isBusyLongEnough))
+      if (e.status === 'busy' && !isCounting && (await read($, isAuto))) {
         opening = $.clock.after(AUTO_DELAY_MS, () => {
-          void openIfStillWorking($).catch(() => undefined)
+          void openIfStillBusy($).catch(() => undefined)
         })
       }
     }
@@ -178,33 +235,12 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      isTurnRunning = false
-      opening?.cancel()
-      opening = undefined
-
-      // Claude hands the turn back: the board steps aside, the game stays.
-      // That is worth a word only to someone who was in the middle of one.
-      if ((await read($, isAuto)) && (await read($, isShown))) {
-        const now = await gameIn($)
-
-        await update($, isShown, () => false)
-        if (movesPlayed() > 0 && now !== null && !now.view.isOver) {
-          $.ui.toast('Claude is done. Your game keeps its place.')
-        }
-      }
-      forgetMoves()
-    }
-
-    return next(e)
-  })
-
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const now = await gameIn($)
+    isTurnRunning = e.props.isWorking
 
     // A survey has the band while it asks; the game waits behind it.
-    if (e.props.hasSurvey || now === null || !(await read($, isShown))) {
+    if (e.props.hasSurvey || now === null || !(await isOnScreen($, isTurnRunning))) {
       return next(e)
     }
 

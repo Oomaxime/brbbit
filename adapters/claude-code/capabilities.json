@@ -1,5 +1,5 @@
 {
-  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files, runs programs or reaches the network.",
+  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files, runs programs or reaches the network, and no event here carries the conversation.",
   "calls": [
     "clock.after",
     "command.register",
@@ -14,10 +14,24 @@
   "events": [
     "command.run",
     "session.start",
-    "turn.complete",
-    "turn.start",
+    "session.state",
     "ui.message",
     "ui.render"
   ],
-  "wasmImports": []
+  "wasmImports": [],
+  "never": {
+    "about": "Events that carry the conversation: what the person typed, what Claude answered, what a tool was asked and what it returned. The check fails if the mod hears one, even where it is also listed under events. A name that ends with a dot stands for every event that starts with it. BRBbit knows that Claude is working from session.state, which says busy, waiting or idle and nothing else. Keep it so: a mod that may one day reach the network, to play against someone, must have nothing to tell.",
+    "events": [
+      "agent.",
+      "prompt.",
+      "session.append",
+      "session.compact",
+      "session.load",
+      "session.receive",
+      "session.send",
+      "skill.",
+      "tool.",
+      "turn."
+    ]
+  }
 }

@@ -35,12 +35,14 @@ hands with every game.
 
 Nothing beyond the game. It keeps the game in progress, your level and your
 score in Claude Code's own storage, and sends nothing anywhere. It reads no
-file, runs no program and never reaches the network.
+file, runs no program and never reaches the network. It is never handed what
+you ask Claude or what Claude answers: all it hears of your session is whether
+Claude is busy.
 
 The rules and the bot are in `hooks/engine.wasm`, a WebAssembly module with no
 imports, built from the Rust source in the same repository. The project's CI
 rebuilds it and refuses a committed file that differs by a single byte, and
 fails if the mod asks Claude Code for anything `capabilities.json` does not
-list.
+list, or hears an event that carries the conversation.
 
 Source, issues and contributions: https://github.com/Oomaxime/brbbit

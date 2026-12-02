@@ -70,7 +70,9 @@ holds its cell until that move is made.
 
 Nothing beyond the game. It keeps the game in progress, your level and your
 score in Claude Code's own storage, and sends nothing anywhere. It reads no
-file, runs no program and never reaches the network.
+file, runs no program and never reaches the network. It is never handed what
+you ask Claude or what Claude answers: all it hears of your session is whether
+Claude is busy.
 
 That is checked, not just promised: the project's CI fails if a change makes
 BRBbit ask Claude Code for anything more. [SECURITY.md](SECURITY.md) has the
