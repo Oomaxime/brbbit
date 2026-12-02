@@ -6,5 +6,12 @@
     "name": "The BRBbit contributors"
   },
   "license": "MIT",
+  "homepage": "https://github.com/Oomaxime/brbbit",
+  "repository": "https://github.com/Oomaxime/brbbit",
+  "keywords": [
+    "game",
+    "tic-tac-toe",
+    "fun"
+  ],
   "types": "./types/index.d.ts"
 }
