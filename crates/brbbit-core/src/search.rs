@@ -114,7 +114,9 @@ fn search<P: Position>(position: &P, depth: u32, ply: i32, mut alpha: i32, beta:
     if depth == 0 {
         return position.evaluate();
     }
-    let mut best = -WIN;
+    // With no move to make the side to move has lost, here and now: like any
+    // loss, the further off it is, the less bad.
+    let mut best = -(WIN - ply);
     for mv in position.moves() {
         let (next, outcome) = position.play(mv);
         let score = match outcome {
@@ -415,7 +417,9 @@ mod tests {
                 moves: &[],
             },
         ];
-        assert_eq!(score(&Tree::root(&NODES), 0, 12), WIN);
+        // Like any other win, it is worth a point less for the move it takes
+        // the other side to find it has none.
+        assert_eq!(score(&Tree::root(&NODES), 0, 12), WIN - 1);
         assert_eq!(choice(&NODES, SURE), 0);
     }
 

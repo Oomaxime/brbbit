@@ -1,9 +1,9 @@
 //! The one door into the engine: a JSON request in, a JSON reply out.
 //!
 //! A host opens a match, then sends back what happens to it: a cell pressed,
-//! a setting chosen, the bot's turn come. Every such request answers the
-//! match and the profile to store, the view to draw and what to arrange next
-//! (see [`crate::session`]).
+//! a setting chosen, a pause it was asked for now over. Every such request
+//! answers the match and the profile to store, the view to draw and what to
+//! wait for next (see [`crate::session`]).
 //!
 //! Every reply is an object with `ok`. A refused request (an illegal move, a
 //! state the rules could not have produced, an unknown game) answers
@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::games;
-use crate::session::{self, Match, Profile, Step};
+use crate::session::{self, Effect, Match, Profile, Step};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
@@ -22,9 +22,10 @@ enum Request {
     /// The games on offer.
     Games,
     /// A new game. `last` is the match it follows, if any, and `profile` what
-    /// the host stored for the person; either may be missing, or left over
-    /// from an older version, and the person then starts afresh. `game` names
-    /// which game, where there is a choice to make.
+    /// the host stored for the person. Either may be missing, or left over
+    /// from an older version that no longer reads or names a game that is
+    /// gone, and the person then starts afresh. `game` names which game,
+    /// where there is a choice to make.
     Open {
         #[serde(default)]
         last: Option<Value>,
@@ -43,10 +44,12 @@ enum Request {
         #[serde(default)]
         profile: Option<Value>,
     },
-    /// The pause before the bot's move is over.
-    Bot {
+    /// A pause the host was asked for is over: `effect` is the one it waited
+    /// for, handed back as it came.
+    Wake {
         #[serde(rename = "match")]
         current: Match,
+        effect: Effect,
         #[serde(default)]
         profile: Option<Value>,
         #[serde(default)]
@@ -96,11 +99,12 @@ fn answer(request: &str) -> Result<Value, String> {
             action,
             profile,
         } => session::press(current, action, Profile::read(profile)),
-        Request::Bot {
+        Request::Wake {
             current,
+            effect,
             profile,
             seed,
-        } => session::bot(current, Profile::read(profile), seed),
+        } => session::wake(current, effect, Profile::read(profile), seed),
         Request::Choose {
             current,
             setting,
@@ -155,8 +159,10 @@ mod tests {
             json!([{ "kind": "bot", "afterMs": 450 }])
         );
 
+        // The pause over, the host hands back the effect it waited for.
         let answered = ask(json!({
-            "op": "bot", "match": pressed["match"], "profile": pressed["profile"], "seed": 1,
+            "op": "wake", "match": pressed["match"], "effect": pressed["effects"][0],
+            "profile": pressed["profile"], "seed": 1,
         }));
         assert_eq!(answered["ok"], true);
         assert_eq!(answered["match"]["revision"], 2);
@@ -187,7 +193,7 @@ mod tests {
         assert_eq!(opened["match"]["first"], 0);
         assert_eq!(
             opened["profile"],
-            json!({ "mode": "bot", "level": "medium", "wins": 0, "losses": 0 })
+            json!({ "mode": "bot", "level": "medium", "scores": {} })
         );
     }
 
@@ -207,17 +213,24 @@ mod tests {
             // A cell that is not on the board.
             json!({ "op": "press", "match": opened["match"], "action": { "cell": 9 } }).to_string(),
             // It is the person's move, not the bot's.
-            json!({ "op": "bot", "match": opened["match"] }).to_string(),
+            json!({
+                "op": "wake", "match": opened["match"],
+                "effect": { "kind": "bot", "afterMs": 450 },
+            })
+            .to_string(),
+            // An effect the engine never hands out.
+            json!({ "op": "wake", "match": opened["match"], "effect": { "kind": "nap" } })
+                .to_string(),
             // Two marks on one cell: no game reaches this.
             json!({
                 "op": "press", "action": { "cell": 1 },
-                "match": broken(json!({ "marks": [[0], [0]], "toMove": 0, "turn": 2, "winner": null })),
+                "match": broken(json!({ "marks": [[0], [0]], "toMove": 0, "winner": null })),
             })
             .to_string(),
             // A cell off the board.
             json!({
                 "op": "press", "action": { "cell": 1 },
-                "match": broken(json!({ "marks": [[42], []], "toMove": 0, "turn": 1, "winner": null })),
+                "match": broken(json!({ "marks": [[42], []], "toMove": 0, "winner": null })),
             })
             .to_string(),
             json!({ "op": "choose", "match": opened["match"], "setting": "level", "option": "godlike" })

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::rng::Rng;
 
-/// A player's seat: 0 moves first.
+/// A player's seat, counted from 0.
 pub type Player = u8;
 
 /// How strong the built-in opponent plays.
@@ -33,35 +33,27 @@ impl Level {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    #[serde(rename_all = "camelCase")]
-    Playing {
-        to_move: Player,
-    },
-    Won {
-        winner: Player,
-    },
+    Playing { to_move: Player },
+    Won { winner: Player },
     Draw,
 }
 
 /// How a game is to start.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Setup {
-    /// The seat that moves first. Hosts alternate it from one game to the
-    /// next, so that nobody always has the first move.
+    /// The seat that moves first. [`crate::session`] changes it from one game
+    /// to the next, so that nobody always has the first move.
     pub first: Player,
 }
 
 /// A position as a game shows it. It says nothing of terminals or pixels:
 /// [`crate::session`] turns it into what a host draws, and each host renders
 /// that with its own widgets.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct View {
     pub status: Status,
-    /// Moves played so far.
-    pub turn: u32,
     pub board: Board,
     /// One line about the position, in the game's own terms ("X to move").
     pub caption: String,
@@ -104,6 +96,9 @@ pub trait Game {
     const ID: &'static str;
     const TITLE: &'static str;
     const PLAYERS: u8;
+    /// Whether [`Game::bot`] plays this game. A game without a bot is played
+    /// between people only, and is offered no mode and no level.
+    const HAS_BOT: bool = false;
 
     type State: Serialize + DeserializeOwned;
     type Action: Serialize + DeserializeOwned;
@@ -120,8 +115,8 @@ pub trait Game {
 
     fn view(state: &Self::State) -> View;
 
-    /// The built-in opponent's move, or `None` for a game that has none or a
-    /// position with no move to make.
+    /// The built-in opponent's move, or `None` for a position with no move
+    /// to make. A game that implements it sets [`Game::HAS_BOT`].
     fn bot(state: &Self::State, level: Level, rng: &mut Rng) -> Option<Self::Action> {
         let _ = (state, level, rng);
         None
@@ -129,10 +124,12 @@ pub trait Game {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GameInfo {
     pub id: &'static str,
     pub title: &'static str,
     pub players: u8,
+    pub has_bot: bool,
 }
 
 /// A [`Game`] with its types erased to JSON, so the protocol can hold every
@@ -176,6 +173,7 @@ impl<G: Game> DynGame for Erased<G> {
             id: G::ID,
             title: G::TITLE,
             players: G::PLAYERS,
+            has_bot: G::HAS_BOT,
         }
     }
 

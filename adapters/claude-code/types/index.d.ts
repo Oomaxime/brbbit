@@ -9,7 +9,7 @@ export type Stored = {
   match: Json
   /** What to draw (`hooks/protocol.ts` has its shape). */
   view: Json
-  /** What the engine asked the mod to arrange, kept so that a reload can arrange it again. */
+  /** What the match is waiting for, kept so that it can be arranged again after a reload. */
   effects: Json
 }
 
@@ -17,8 +17,6 @@ declare module 'claude-code' {
   interface PluginState {
     brbbit: {
       session: Shaped<Stored | null>
-      /** The person's preferences and score, as the engine keeps them; null until first handed one. */
-      profile: Json
       /** Whether the board shows above the prompt. */
       isShown: boolean
       /** Whether it opens by itself while Claude works; `/brb on` and `off` set it. */

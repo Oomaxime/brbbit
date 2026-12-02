@@ -114,9 +114,9 @@ things:
   engine, so an adapter only draws and waits.
 - **A new game is one Rust file.** It states its rules and its moves; the bot's
   search and everything about how a game is played are shared.
-- **Moves can be checked elsewhere.** The engine refuses any move or state the
-  rules could not have produced, so a server can replay a game with the same
-  code.
+- **Moves can be checked elsewhere.** The engine checks every state it is
+  handed and refuses a move the rules do not allow, so a server can replay a
+  game with the same code.
 
 The bot is a game-tree search (negamax with alpha-beta pruning). It reads two,
 three or ten moves ahead depending on the level and answers in a few

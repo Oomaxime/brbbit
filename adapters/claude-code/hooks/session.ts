@@ -24,7 +24,6 @@ export type Game = { match: Match; view: MatchView; effects: Effect[] }
 const session = atom({ plugin: 'brbbit', key: 'session' } as const, null, {
   shape: 'session-1',
 })
-const profile = atom({ plugin: 'brbbit', key: 'profile' } as const, null)
 
 // Cells the person pressed since `forgetMoves`. A module variable: a reload
 // starts the count over.
@@ -43,13 +42,24 @@ export async function gameIn($: EngineInterface): Promise<Game | null> {
 }
 
 /**
+ * The engine's profile, which outlives the session: how the person likes to
+ * play, and their score. It lives in Claude Code's store, which every session
+ * shares, so it is read afresh for each request and never cached.
+ */
+async function profileKept($: EngineInterface) {
+  const kept = await $.store.get('profile', { isVersioned: true }).catch(() => undefined)
+
+  return { value: (kept?.value ?? null) as Json, version: kept?.version ?? 0 }
+}
+
+/**
  * Asks the engine what follows, stores its answer and arranges what it asks
  * for. `from` is the game the request is about: if the game has moved on by
  * the time the engine answers, the answer is dropped.
  */
 async function request($: EngineInterface, body: { [key: string]: Json }, from: Game | null) {
-  const before = await read($, profile)
-  const step = await ask<Step>($, { ...body, profile: before, seed: seed() })
+  const kept = await profileKept($)
+  const step = await ask<Step>($, { ...body, profile: kept.value, seed: seed() })
   const landed = { is: false }
 
   await update($, session, now => {
@@ -61,20 +71,27 @@ async function request($: EngineInterface, body: { [key: string]: Json }, from: 
       : now
   })
   if (!landed.is) {
-    return false
+    return
   }
 
-  // The profile holds what outlives the session: write it where it changed.
-  if (JSON.stringify(step.profile) !== JSON.stringify(before)) {
-    await update($, profile, () => step.profile)
-    await $.store.set('profile', step.profile)
+  // The waiting comes first: whatever else fails, the game goes on. An answer
+  // that left the match as it was has nothing new to wait for.
+  if (step.match.revision !== from?.match.revision) {
+    arrange($, step.match, step.effects)
   }
-  arrange($, step.match, step.effects)
 
-  return true
+  // Then the profile, where it changed and no other session wrote one in the
+  // meantime. A write that is refused costs a preference or a point, never
+  // the game.
+  if (JSON.stringify(step.profile) !== JSON.stringify(kept.value)) {
+    await $.store.set('profile', step.profile, { ifVersion: kept.version }).catch(() => undefined)
+  }
 }
 
-/** Waits as the engine asked, then asks it again, unless the game has moved on. */
+/**
+ * Waits as the engine asked, then hands each effect back to it, unless the
+ * match has moved on. What an effect means is the engine's business.
+ */
 function arrange($: EngineInterface, match: Match, effects: Effect[]) {
   for (const effect of effects) {
     $.clock.after(effect.afterMs, () => {
@@ -89,11 +106,7 @@ async function follow($: EngineInterface, effect: Effect, revision: number) {
   if (now === null || now.match.revision !== revision) {
     return
   }
-  await request(
-    $,
-    effect.kind === 'bot' ? { op: 'bot', match: now.match } : { op: 'open', last: now.match },
-    now,
-  )
+  await request($, { op: 'wake', match: now.match, effect }, now)
 }
 
 /** A new game, after the one in progress if there is one. */
@@ -129,16 +142,14 @@ export async function chooseOption($: EngineInterface, setting: string, option: 
 }
 
 /**
- * After a start or a reload: brings back the profile kept from earlier
- * sessions, and the waiting that a reload lost.
+ * Arranges again what the game in progress is waiting for. A start or a
+ * reload loses every wait, and one can be lost otherwise; so this runs at
+ * each start and each time the board comes back on screen. A wait arranged
+ * twice is harmless: whichever comes second finds the match has moved on.
  */
-export async function resume($: EngineInterface) {
-  const kept = await $.store.get('profile').catch(() => undefined)
-  if (kept !== undefined) {
-    await update($, profile, () => kept as Json)
-  }
-
+export async function rearm($: EngineInterface) {
   const now = await gameIn($)
+
   if (now !== null) {
     arrange($, now.match, now.effects)
   }

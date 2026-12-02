@@ -37,10 +37,19 @@ export type MatchView = {
   isOver: boolean
 }
 
-/** Something only the mod can do for a match: wait, then ask again. */
-export type Effect = { kind: 'bot'; afterMs: number } | { kind: 'next'; afterMs: number }
+/**
+ * Something only the mod can do for a match: wait, then hand it back. The mod
+ * reads how long to wait and nothing else; what it is for is the engine's.
+ */
+export type Effect = { kind: string; afterMs: number }
 
 /** The engine's match: opaque but for the count of its changes. */
 export type Match = { [key: string]: Json; revision: number }
 
-export type Step = { match: Match; view: MatchView; profile: Json; effects: Effect[] }
+export type Step = {
+  match: Match
+  view: MatchView
+  profile: Json
+  /** Everything the match is waiting for. */
+  effects: Effect[]
+}

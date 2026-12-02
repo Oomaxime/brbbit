@@ -34,9 +34,10 @@ const TURN_DONE = {
   reason: 'answer',
 } as const
 
-// Nothing sits beneath the plugin in a test: these hooks stand for the engine.
-// `kept` is what an earlier session left in the mod's storage.
-const world = (on: On, kept: Record<string, unknown> = {}) => {
+// Nothing sits beneath the plugin in a test: these hooks stand for Claude
+// Code. `claudeCode` is all of it but the store and the clock, which a few
+// tests hold themselves.
+const claudeCode = (on: On) => {
   on('command.register', () => ({ value: { command: 'brb' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', () => ({ turnId: 'turn-1' }))
@@ -44,9 +45,56 @@ const world = (on: On, kept: Record<string, unknown> = {}) => {
   on('ui.toast', () => ({ value: undefined }))
   // The real engine.wasm, as the mod read it from its own folder.
   on('wasm.compile', (_, e) => ({ value: { base64: e.base64 } }))
+}
+
+// The usual world: a store in memory, holding what an earlier session `kept`,
+// and a clock that moves only when the test moves it.
+const world = (on: On, kept: Record<string, unknown> = {}) => {
+  claudeCode(on)
   mock.store(on, kept)
 
   return mock.clock(on)
+}
+
+/** A store the test holds, to read what the mod wrote or to refuse its writes. */
+const ownStore = (on: On, isRefusing = false) => {
+  const kept = new Map<string, { value: unknown; version: number }>()
+  const versionOf = (key: string) => kept.get(key)?.version ?? 0
+
+  on('store.get', (_, e) => {
+    const value = kept.get(e.key)?.value
+
+    // A versioned read is answered with the version beside the value.
+    return e.isVersioned ? { value, version: versionOf(e.key) } : { value }
+  })
+  on('store.set', (_, e) => {
+    if (isRefusing) {
+      return { deny: 'the store is locked' }
+    }
+    if (e.ifVersion !== undefined && e.ifVersion !== versionOf(e.key)) {
+      return { value: { isSet: false, version: versionOf(e.key) } }
+    }
+    kept.set(e.key, { value: e.value, version: versionOf(e.key) + 1 })
+
+    return { value: { isSet: true, version: versionOf(e.key) } }
+  })
+
+  return kept
+}
+
+/** A clock whose waits end only when the test ends them, or never. */
+const ownClock = (on: On) => {
+  const waits: (() => void)[] = []
+
+  on(
+    'clock.after',
+    () =>
+      new Promise<{ value: undefined }>(resolve => {
+        waits.push(() => resolve({ value: undefined }))
+      }),
+  )
+
+  return waits
 }
 
 type Found = { type: string; key: string | undefined; text: string; props: Record<string, unknown> }
@@ -57,12 +105,19 @@ type Drawing = { find: (query: { type: string }) => Promise<Found | undefined> }
  * the drawing gives it (`cell:4`, `set:level:hard`). Asked of the layout, so
  * no test knows a column number.
  */
-const at = async (ui: Drawing, id: string) => {
-  const board = await ui.find({ type: 'Client' })
-  const view = board?.props.props as MatchView
+const at = async (ui: Drawing, id: string) =>
+  whereIs(layoutOf(await viewOf(ui), { hover: null, cursor: null }), id)
 
-  return whereIs(layoutOf(view, { hover: null, cursor: null }), id)
-}
+/** The view the mod's own drawing was handed. */
+const viewOf = async (ui: Drawing) => (await ui.find({ type: 'Client' }))?.props.props as MatchView
+
+/** The board as nine characters, a dot for a free cell. */
+const marksOn = async (ui: Drawing) =>
+  (await viewOf(ui)).board.cells.map(cell => cell.glyph || '.').join('')
+
+/** How many of each mark stand on a board, whatever the cells: `1 X, 1 O`. */
+const tally = (board: string) =>
+  ['X', 'O'].map(glyph => `${board.split(glyph).length - 1} ${glyph}`).join(', ')
 
 /** A mark as either drawing shows it. */
 const mark = (glyph: string) => ({ type: 'Text', text: new RegExp(`^ +${glyph} +$`) }) as const
@@ -391,5 +446,117 @@ test('a survey takes the band back while it asks', async ($, on) => {
   })
 
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the wait of a finished game does not replace a game started since', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+
+  // Two players: O opens and takes the top row. The next game is 2.2 s away.
+  await click('set:mode:local')
+  for (const cell of [0, 3, 1, 4, 2]) {
+    await click(`cell:${cell}`)
+  }
+  expect((await viewOf(ui)).isOver).toBe(true)
+
+  // Half a second on, the person goes back to the bot: a new game, theirs to
+  // open. They play, and the bot answers.
+  await clock.advance(500)
+  await click('set:mode:bot')
+  expect(await marksOn(ui)).toBe('.........')
+  await click('cell:4')
+  await clock.advance(1000)
+  const board = await marksOn(ui)
+  expect(tally(board)).toBe('1 X, 1 O')
+
+  // The finished game's wait comes due: it must leave this game alone.
+  await clock.advance(5000)
+  expect(await marksOn(ui)).toBe(board)
+  await ui.unmount()
+})
+
+test('a reload loses the waits, and the bot still makes the move it owed', async ($, on) => {
+  claudeCode(on)
+  mock.store(on)
+  const waits = ownClock(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+
+  // The person plays, then clicks the mode already chosen, which changes
+  // nothing: the bot's move is still owed.
+  await click('cell:4')
+  await click('set:mode:bot')
+  expect(await marksOn(ui)).toBe('....X....')
+  expect(waits.length).toBe(1)
+
+  // The reload: the wait is lost, never to end, and the mod starts again.
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  expect(waits.length).toBe(2)
+
+  // It arranged the wait again from what it had stored: the bot plays.
+  waits[1]?.()
+  for (let tries = 0; tries < 50 && !(await marksOn(ui)).includes('O'); tries += 1) {
+    // The move lands a few turns of the event loop after the wait ends.
+  }
+  expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
+  await ui.unmount()
+})
+
+test('a store that refuses to write does not stop the game', async ($, on) => {
+  claudeCode(on)
+  ownStore(on, true)
+  const clock = mock.clock(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+
+  // A new level is a change to the profile, which the store refuses to keep.
+  await click('cell:4')
+  await click('set:level:hard')
+  await clock.advance(1000)
+  // The bot has answered all the same.
+  expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
+  await ui.unmount()
+})
+
+test('the profile is kept whole, and a newer one from another session is left alone', async ($, on) => {
+  claudeCode(on)
+  const kept = ownStore(on)
+  mock.clock(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+
+  await click('set:level:hard')
+  // The mod wrote what the engine handed it, without looking inside.
+  expect(kept.get('profile')?.value).toMatchObject({ level: 'hard', mode: 'bot' })
+
+  // Another session writes the profile. This one reads it afresh for its next
+  // request, so what it writes builds on that and not on what it knew.
+  kept.set('profile', {
+    value: { mode: 'bot', level: 'hard', scores: { tictactoe: { wins: 9, losses: 2, draws: 0 } } },
+    version: 5,
+  })
+  await click('set:level:easy')
+  expect(kept.get('profile')?.value).toMatchObject({
+    level: 'easy',
+    scores: { tictactoe: { wins: 9 } },
+  })
   await ui.unmount()
 })

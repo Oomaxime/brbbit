@@ -34,7 +34,7 @@ import {
   movesPlayed,
   openGame,
   pressCell,
-  resume,
+  rearm,
 } from './session'
 
 /**
@@ -58,6 +58,8 @@ const showBoard = async ($: EngineInterface) => {
 
   if (now === null || now.view.isOver) {
     await openGame($)
+  } else {
+    await rearm($)
   }
   await update($, isShown, () => true)
 }
@@ -140,7 +142,7 @@ export const register: Register = on => {
     // it. A session that cannot load it still starts; opening the board then
     // fails where it is asked for.
     await ask($, { op: 'games' }).catch(() => undefined)
-    await resume($)
+    await rearm($)
 
     return next(e)
   })

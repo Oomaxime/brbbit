@@ -87,16 +87,20 @@ A two-sided board game needs one new file and one line.
 
 1. Add a module under `crates/brbbit-core/src/games/` that implements the
    `Game` trait from `game.rs`: a state, an action, `new_game`, `check`,
-   `apply` and `view`. `check` must refuse any state the rules could not
-   produce, because states come back from hosts.
+   `apply` and `view`. States come back from hosts, so `check` must refuse
+   one that breaks what always holds in the game: a piece off the board, a
+   win nobody made, the wrong side to move.
 2. For its bot, implement `search::Position` for a small copyable form of the
    state: the moves from a position, what each one leads to, and, for a game
    too long to read to its end, how good a position looks. `search::choose`
    does the rest; map the three levels to a depth and a share of random moves,
-   as `tictactoe.rs` does. Order the moves best first: the search prunes far
-   more.
+   as `tictactoe.rs` does, and set `HAS_BOT`. Order the moves best first: the
+   search prunes far more.
 3. List the game in `ALL` in `games/mod.rs`.
-4. Test the rules in the module, as `tictactoe.rs` does.
+4. Test the rules in the module, as `tictactoe.rs` does. The move rule is now
+   written twice, in `apply` and in the search's position: copy
+   `the_search_plays_by_the_same_rules`, which plays random games and fails
+   the moment the two disagree.
 
 The session, the protocol and the mod need no change for the game to be
 played: they deal in boards of cells, not in any one game. What is not there
@@ -109,6 +113,11 @@ yet, because one game did not need it:
   rows, which suits three rows and not six.
 - **A budget for the search.** It reads a fixed number of moves ahead. A game
   with many moves a turn will need a limit on time or on positions visited.
+- **A piece that lands somewhere else.** Under the pointer, a cell shows the
+  mark a press would put on that cell. In a game where you press a column and
+  the piece drops to the bottom, the hint would show in the wrong place.
+- **Draws against the bot.** The session scores them and announces them, but
+  no game has had one yet, so that path has only been tried by hand.
 
 If your game needs one of these, open an issue first: it is a design
 decision more than a patch.
@@ -121,9 +130,10 @@ documented in `crates/brbbit-wasm/src/lib.rs`. Requests and replies are JSON,
 described in `crates/brbbit-core/src/protocol.rs`:
 
 - `open` starts a game; `press` plays the cell a person pressed; `choose`
-  sets an option; `bot` asks for the bot's move.
+  sets an option; `wake` hands back an effect once its pause is over.
 - Each answers a `match` and a `profile` to store and hand back untouched, a
-  `view` to draw, and `effects`: what to wait for before asking again.
+  `view` to draw, and `effects`: pauses to wait out. An adapter never needs to
+  know what an effect is for, only how long to wait.
 
 `adapters/claude-code/hooks/session.ts` is that whole loop in about 150 lines, and
 `hooks/protocol.ts` has the types. Those types are written by hand: if you
