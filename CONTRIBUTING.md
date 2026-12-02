@@ -61,7 +61,10 @@ crates/brbbit-core/src
   protocol.rs    the one door in: JSON requests, JSON replies
 crates/brbbit-wasm     the engine's three WebAssembly exports
 adapters/claude-code   the Claude Code mod
-  hooks/register.tsx   the wiring to Claude Code: when the board shows
+  hooks/register.tsx   the wiring to Claude Code: when the button and the
+                       board show
+  hooks/play.tsx       the play button the mod draws itself
+  hooks/offer.ts       what that button reads, for its two drawings
   hooks/session.ts     stores what the engine answers, waits when it asks
   hooks/layout.ts      where everything stands in the drawing
   hooks/board.tsx      the board the mod draws itself

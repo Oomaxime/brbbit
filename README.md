@@ -2,10 +2,10 @@
 
 Tiny games to play while your coding agent works.
 
-Claude says "brb" and goes off to work. A few seconds later a small board
-opens just above the prompt. You make a move, Claude keeps working, and when
-Claude is back the board steps aside, the game keeping its place for the next
-turn.
+Claude says "brb" and goes off to work. A small button appears just above the
+prompt. Press it and a board opens in its place: you make a move, Claude keeps
+working, and when Claude is back the board steps aside, the game keeping its
+place for the next turn.
 
 ```
     ╷   ╷
@@ -42,8 +42,16 @@ was built against Claude Code 2.1.333.
 
 ## Play
 
-Give Claude something to do. Three seconds into the turn the board opens, and
-it closes when Claude hands the turn back.
+Give Claude something to do. While it works, a button sits just above the
+prompt:
+
+```
+[ ▙▄▄▟ play ]
+```
+
+Click it and the board opens in its place. The board closes when Claude hands
+the turn back, and at the next turn the button brings your game back where you
+left it.
 
 - Click a free cell to play. The pointer shows the mark you would place.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
@@ -52,7 +60,7 @@ it closes when Claude hands the turn back.
   to change the level.
 - `/brb` opens or closes the board by hand, even while Claude is working.
   `/brbbit` does the same.
-- `/brb off` stops the board opening by itself, and `/brb on` brings that back.
+- `/brb off` takes the button away, and `/brb on` brings it back.
 
 A finished game starts the next one by itself, and the first move changes
 hands with every game.

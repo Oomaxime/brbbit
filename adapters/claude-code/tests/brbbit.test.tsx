@@ -98,6 +98,40 @@ const ownClock = (on: On) => {
 
 type Found = { type: string; key: string | undefined; text: string; props: Record<string, unknown> }
 type Drawing = { find: (query: { type: string }) => Promise<Found | undefined> }
+type Part = { text: string; props: Record<string, unknown> }
+type Button = { findAll: (query: { in: string; type: string }) => Promise<Part[]> }
+
+/** Which of the mod's own drawings has the band: `play`, `board`, or neither. */
+const drawn = async (ui: Drawing) => (await ui.find({ type: 'Client' }))?.key
+
+/** The button as it reads. */
+const buttonOf = async (ui: Button) =>
+  (await ui.findAll({ in: 'play', type: 'Text' })).map(part => part.text).join('')
+
+/** The frog on the button: its parts in the green of the person's theme. */
+const frogOf = async (ui: Button) =>
+  (await ui.findAll({ in: 'play', type: 'Text' }))
+    .filter(part => part.props.color === 'success')
+    .map(part => part.text)
+    .join('')
+
+/** How many of the frog's eyes are open: an open one is the text's color behind its cell. */
+const openEyes = async (ui: Button) =>
+  (await ui.findAll({ in: 'play', type: 'Text' })).filter(part => part.props.backgroundColor === 'text').length
+
+/** What the frog looks like at each step of its clock, for a while. */
+const watch = async (ui: Button & { advance: (ms: number) => Promise<unknown> }, ms: number) => {
+  const seen: string[] = []
+  for (let at = 0; at < ms; at += 200) {
+    await ui.advance(200)
+    seen.push(await frogOf(ui))
+  }
+
+  return seen
+}
+
+/** A click on the button the mod draws itself. */
+const PRESS = { type: 'down', button: 'left', x: 4, y: 0 } as const
 
 /**
  * Where to point to press a part of the board the mod draws itself, by the id
@@ -310,17 +344,16 @@ test('a click on a word sets the level, and the mode already chosen changes noth
 
 test('what an earlier session kept is found again', async ($, on) => {
   // The engine's profile, as the mod stored it whole in an earlier session.
-  const clock = world(on, {
+  world(on, {
     profile: { mode: 'local', level: 'hard', scores: {} },
     auto: false,
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  // `/brb off` was kept: Claude at work does not open the board.
+  // `/brb off` was kept: Claude at work offers no game.
   const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
   await $.session.state({ status: 'busy' })
-  await clock.advance(10_000)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  expect(await drawn(ui)).toBeUndefined()
 
   // And the game opens between two players, as the last one was played.
   await $.command.run(BRB)
@@ -329,117 +362,185 @@ test('what an earlier session kept is found again', async ($, on) => {
   await ui.unmount()
 })
 
-test('the board opens a few seconds into a turn and steps aside when Claude is done', async ($, on) => {
+test('nothing opens by itself: a button comes with the turn, and a press opens the board for that turn', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
-  await $.session.state({ status: 'busy' })
-  // Not at once: a quick answer should not make it flash.
-  await clock.advance(1000)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  // At rest, nothing.
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await drawn(ui)).toBeUndefined()
 
-  await clock.advance(3000)
-  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  // A turn starts: one compact line, at once, and no board.
+  await $.session.state({ status: 'busy' })
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('play')
+  expect((await ui.find({ type: 'Client' }))?.props).toMatchObject({ width: 13, height: 1 })
+  // It reads as Claude Code's own buttons do, between brackets, and holds
+  // the frog: green, its two eyes open.
+  expect(await buttonOf(ui)).toBe('[ ▙▄▄▟ play ]')
+  expect(await frogOf(ui)).toBe('▙▄▄▟')
+  expect(await openEyes(ui)).toBe(2)
+
+  // The press gives the button's place to the board.
+  await ui.pointer(PRESS)
+  expect(await drawn(ui)).toBe('board')
   await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
   await clock.advance(1000)
 
   // Waiting on the person, for a permission say, is not being done.
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
-  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  expect(await drawn(ui)).toBe('board')
 
+  // Claude hands the turn back: the board steps aside, and someone in the
+  // middle of a game is told where it went.
+  await ui.redraw(BAND.props)
   await $.session.state({ status: 'idle' })
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
-  // Someone in the middle of a game is told where it went.
+  expect(await drawn(ui)).toBeUndefined()
   expect(toasts).toEqual(['Claude is done. Your game keeps its place.'])
 
-  // The next turn finds the game where it was left.
+  // The next turn offers the game again, and does not open it.
   await $.session.state({ status: 'busy' })
-  await clock.advance(4000)
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('play')
+  // Pressed, it is the game where it was left.
+  await ui.pointer(PRESS)
   expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
   await ui.unmount()
 })
 
+test('the frog blinks now and then, and keeps its eyes open when asked to', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+
+  // Every four seconds its eyes shut for a moment, and nothing else moves.
+  const seen = await watch(ui, 12000)
+  expect(seen.filter(frog => frog === '█▄▄█').length).toBe(3)
+  expect(seen.filter(frog => frog === '▙▄▄▟').length).toBe(57)
+  expect(seen.indexOf('█▄▄█')).toBe(19)
+  expect(await buttonOf(ui)).toBe('[ █▄▄█ play ]')
+  expect(await openEyes(ui)).toBe(0)
+  await ui.advance(200)
+  expect(await buttonOf(ui)).toBe('[ ▙▄▄▟ play ]')
+  expect(await openEyes(ui)).toBe(2)
+
+  // With nobody looking it does not blink.
+  await ui.setWindowFocused(false)
+  expect(new Set(await watch(ui, 10000))).toEqual(new Set(['▙▄▄▟']))
+  await ui.setWindowFocused(true)
+
+  // Nor for someone who asked for less motion.
+  await ui.setMotionReduced(true)
+  expect(new Set(await watch(ui, 10000))).toEqual(new Set(['▙▄▄▟']))
+  await ui.setMotionReduced(false)
+  expect(await watch(ui, 4000)).toContain('█▄▄█')
+  await ui.advance(200)
+
+  // The brackets are dim at rest. Under the pointer they and the word stand out.
+  expect((await ui.find({ in: 'play', type: 'Text', text: '[ ' }))?.props.dimColor).toBe(true)
+  await ui.pointer({ type: 'move', x: 4, y: 0 })
+  expect((await ui.find({ in: 'play', type: 'Text', text: ' play' }))?.props.bold).toBe(true)
+  expect((await ui.find({ in: 'play', type: 'Text', text: '[ ' }))?.props.dimColor).toBe(false)
+  await ui.pointer({ type: 'leave', x: 4, y: 0 })
+  expect((await ui.find({ in: 'play', type: 'Text', text: ' play' }))?.props.bold).toBeFalsy()
+  expect((await ui.find({ in: 'play', type: 'Text', text: ' ]' }))?.props.dimColor).toBe(true)
+
+  // Enter plays too, once the button has the focus.
+  await ui.key({ key: 'return' })
+  expect(await drawn(ui)).toBe('board')
+  await ui.unmount()
+})
+
 test('with only a background agent at work, the prompt is left alone', async ($, on) => {
-  const clock = world(on)
+  world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  // The session is busy, but no turn is running.
-  const idle = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  // The session is busy, but no turn is running: nothing is offered.
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
   await $.session.state({ status: 'busy' })
-  await clock.advance(10_000)
-  expect(await idle.find({ type: 'Client' })).toBeUndefined()
-  await idle.unmount()
+  expect(await drawn(ui)).toBeUndefined()
 
-  // The moment a turn runs, the board is there: the wait is already over.
-  const working = await $.ui.mount({ ...WORKING, surface: 'terminal' })
-  expect(await working.find({ type: 'Client' })).toBeDefined()
-  await working.unmount()
-})
-
-test('a turn that ends at once never opens the board', async ($, on) => {
-  const toasts: string[] = []
-  const clock = world(on, {}, toasts)
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-
-  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
-  await $.session.state({ status: 'busy' })
-  await clock.advance(1000)
-  await $.session.state({ status: 'idle' })
-  await clock.advance(10_000)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
-  // Nothing was on screen, so there is nothing to say.
-  expect(toasts).toEqual([])
+  // A board opened for a turn steps aside with it, though the session stays
+  // busy, and comes back with the next turn.
+  await ui.redraw(WORKING.props)
+  await ui.pointer(PRESS)
+  expect(await drawn(ui)).toBe('board')
+  await ui.redraw(BAND.props)
+  expect(await drawn(ui)).toBeUndefined()
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('board')
   await ui.unmount()
 })
 
-test('each turn is given its own few seconds before the board opens', async ($, on) => {
-  const clock = world(on)
+test('a board opened with /brb while Claude rests stays until the next turn is over', async ($, on) => {
+  world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  // A quick turn, then a second one a second later.
-  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
-  await $.session.state({ status: 'busy' })
-  await clock.advance(1000)
-  await $.session.state({ status: 'idle' })
-  await clock.advance(1000)
-  await $.session.state({ status: 'busy' })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.command.run(BRB)
+  expect(await drawn(ui)).toBe('board')
 
-  // Three seconds after the first began, the second is only one second old.
-  await clock.advance(1500)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
-  await clock.advance(2000)
-  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  // A turn starts: it is still there. The turn ends: it steps aside.
+  await $.session.state({ status: 'busy' })
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('board')
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBeUndefined()
   await ui.unmount()
 })
 
-test('/brb off stops the board opening by itself, and /brb still opens it', async ($, on) => {
-  const clock = world(on)
+test('/brb off takes the button away, and /brb still opens the board', async ($, on) => {
+  world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run({ ...BRB, args: 'off' })
 
   const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
   await $.session.state({ status: 'busy' })
-  await clock.advance(10_000)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  expect(await drawn(ui)).toBeUndefined()
 
-  // Opened by hand, it stays when Claude is done.
+  // Opened with the command, it stays when Claude is done.
   await $.command.run(BRB)
   await $.session.state({ status: 'idle' })
-  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  expect(await drawn(ui)).toBe('board')
 
-  // `/brb` closes what is on screen, and `/brb on` brings the opening back.
+  // `/brb` closes it, and `/brb on` brings the button back.
   await $.command.run(BRB)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  expect(await drawn(ui)).toBeUndefined()
   await $.command.run({ ...BRB, args: 'on' })
-  await $.session.state({ status: 'busy' })
-  await clock.advance(4000)
-  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  expect(await drawn(ui)).toBe('play')
 
-  // And `/brb` closes it there too, though nobody opened it by hand.
+  // And `/brb` closes a board the button opened.
+  await ui.pointer(PRESS)
+  expect(await drawn(ui)).toBe('board')
   await $.command.run(BRB)
-  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  expect(await drawn(ui)).toBe('play')
+  await ui.unmount()
+})
+
+test("where the mod cannot draw the button itself, it is Claude Code's own, with no hotkey", async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+
+  // A surface with no module of the mod's, and a terminal too narrow for the line.
+  const narrow = { ...WORKING, props: { ...WORKING.props, bodyColumns: 6 }, surface: 'terminal' } as const
+  for (const band of [{ ...WORKING, surface: 'vscode' } as const, narrow]) {
+    const ui = await $.ui.mount(band)
+
+    expect(await drawn(ui)).toBeUndefined()
+    expect((await ui.find({ key: 'play' }))?.text).toBe('▙▄▄▟ play')
+    expect((await ui.find({ key: 'play' }))?.props.hotkey).toBeUndefined()
+    // Not plain: the surface gives it the look of its own buttons.
+    expect((await ui.find({ key: 'play' }))?.props.plain).toBeUndefined()
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount({ ...WORKING, surface: 'vscode' })
+  await ui.press({ key: 'play' })
+  expect(await ui.find({ key: 'play' })).toBeUndefined()
+  expect(await ui.find({ key: 'cell-0' })).toBeDefined()
   await ui.unmount()
 })
 

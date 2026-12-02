@@ -2,10 +2,10 @@
 
 Tiny games to play while Claude works.
 
-Claude says "brb" and goes off to work. A few seconds later a small board
-opens just above the prompt. You make a move, Claude keeps working, and when
-Claude is back the board steps aside, the game keeping its place for the next
-turn.
+Claude says "brb" and goes off to work. A small button appears just above the
+prompt. Press it and a board opens in its place: you make a move, Claude keeps
+working, and when Claude is back the board steps aside, the game keeping its
+place for the next turn.
 
 The first game is tic-tac-toe where each player holds at most three marks:
 place a fourth and your oldest one leaves the board, so there is never a draw.
@@ -20,13 +20,16 @@ In Claude Code, type this at the prompt:
 
 ## Play
 
+While Claude works, a button sits just above the prompt: `[ ▙▄▄▟ play ]`.
+Click it and the board opens in its place.
+
 - Click a free cell to play. The pointer shows the mark you would place.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
   plays, and `1` to `9` play a cell directly.
 - Click `bot` or `2 players` to change the mode, and `easy`, `medium` or `hard`
   to change the level.
 - `/brb` opens or closes the board by hand, even while Claude is working.
-- `/brb off` stops the board opening by itself, and `/brb on` brings that back.
+- `/brb off` takes the button away, and `/brb on` brings it back.
 
 A finished game starts the next one by itself, and the first move changes
 hands with every game.

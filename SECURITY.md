@@ -17,9 +17,10 @@ BRBbit has two parts, and they are held to different rules.
   if anything is not on that list.
 
 **The conversation never reaches the mod.** It is not handed what you ask
-Claude, what Claude answers or what a tool does. To open the board while
-Claude works, it hears one signal that says busy, waiting or idle and nothing
-else. The events that do carry the conversation are named in the same file,
+Claude, what Claude answers or what a tool does. To offer a game while Claude
+works, it is told whether Claude is working and nothing else: one signal that
+says busy, waiting or idle, and a yes or no with each drawing. The events that
+do carry the conversation are named in the same file,
 under `never`, and CI fails if the mod hears one of them, even where someone
 has added it to the list. The one thing about your work that the mod is handed
 is the path of the folder the session started in, which Claude Code gives

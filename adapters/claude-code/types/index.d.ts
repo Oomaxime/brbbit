@@ -17,11 +17,11 @@ declare module 'claude-code' {
   interface PluginState {
     brbbit: {
       session: Shaped<Stored | null>
-      /** Whether the board was opened with `/brb`, and so shows until closed. */
+      /** Whether the board was opened to stay, as `/brb` opens it. */
       isOpenedByHand: boolean
-      /** Whether Claude has been busy long enough for the board to open by itself. */
-      isBusyLongEnough: boolean
-      /** Whether it opens by itself at all; `/brb on` and `off` set it. */
+      /** Whether the board was opened, with the button, for the turn that was running. */
+      isOpenForTurn: boolean
+      /** Whether the game is offered at all; `/brb on` and `off` set it. */
       isAuto: boolean
     }
   }
