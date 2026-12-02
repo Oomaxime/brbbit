@@ -15,7 +15,8 @@ jobs:
     name: Engine
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      # Actions are pinned to a commit: a tag can be moved, a commit cannot.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Install Rust
         # The version rust-toolchain.toml pins, so it is written in one place.
         run: |
@@ -32,3 +33,19 @@ jobs:
       # the pinned container and fails unless the committed file is identical.
       - name: Check the committed WebAssembly module
         run: ./scripts/build.sh --check
+
+  mod:
+    name: Mod
+    runs-on: ubuntu-latest
+    env:
+      # The Claude Code release the mod is checked against.
+      CLAUDE_CODE_VERSION: 2.1.333
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Claude Code
+        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+      # The mod runs inside Claude Code, which would let it read files, run
+      # programs or reach the network. This fails if it asks for anything
+      # that adapters/claude-code/capabilities.json does not list.
+      - name: Check the mod and what it may do
+        run: ./scripts/check-mod.sh

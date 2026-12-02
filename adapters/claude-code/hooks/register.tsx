@@ -382,9 +382,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The alias is heard under its own name.
+  // Typed as its alias `/brbbit`, it is still heard under its name.
   on('command.run', { command: 'brb' }, ($, e) => runCommand($, e))
-  on('command.run', { command: 'brbbit' }, ($, e) => runCommand($, e))
 
   on('ui.message', async ($, e, next) => {
     const pressed =

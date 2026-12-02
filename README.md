@@ -91,8 +91,7 @@ WebAssembly target.
 ```sh
 cargo test                                   # the engine
 ./scripts/build.sh                           # rebuild the WebAssembly module
-claude plugin validate adapters/claude-code  # check the mod as Claude Code reads it
-claude plugin test adapters/claude-code      # the mod's tests
+./scripts/check-mod.sh                       # the mod: valid, within its capabilities, tests pass
 ```
 
 `adapters/claude-code/hooks/engine.wasm` is committed so that the mod works
@@ -105,6 +104,14 @@ machine: CI rebuilds the module and refuses a committed file that differs.
 - More games on the same engine.
 - Adapters for other coding agents, such as Pi and OpenCode.
 - Playing against another person online.
+
+## What it can do on your machine
+
+Nothing beyond the game. The engine is WebAssembly with no imports, so it
+cannot touch files, the network or other programs. The mod asks Claude Code
+only for a timer, its own command, its own state, drawing and loading the
+engine, and CI fails if a change makes it ask for more. [SECURITY.md](SECURITY.md)
+has the details.
 
 ## Contributing
 
