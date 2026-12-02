@@ -44,6 +44,8 @@ export type Match = {
   view: View
   mode: Mode
   level: Level
+  /** The seat that moved first, so that the next game starts with the other. */
+  first: number
   isBotThinking: boolean
 }
 

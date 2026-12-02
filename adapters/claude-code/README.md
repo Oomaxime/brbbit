@@ -20,6 +20,9 @@ place a fourth and your oldest one leaves the board, so there is never a draw.
 - `/brb` opens or closes the board by hand, even while Claude is working.
 - `/brb off` stops the board opening by itself, and `/brb on` brings that back.
 
+A finished game starts the next one by itself, and the first move changes
+hands with every game.
+
 ## What it can do on your machine
 
 Nothing beyond the game. It keeps the game in progress, your level and your

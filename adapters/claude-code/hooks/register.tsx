@@ -50,7 +50,7 @@ const AUTO_DELAY_MS = 3000
 // Change the tag when a match's fields change: it declines what an earlier
 // version stored, which outlives a reload.
 const match = atom({ plugin: 'brbbit', key: 'match' } as const, null, {
-  shape: 'match-2',
+  shape: 'match-3',
 })
 const tally = atom({ plugin: 'brbbit', key: 'tally' } as const, {
   wins: 0,
@@ -131,8 +131,11 @@ let movesThisTurn = 0
 let isTurnRunning = false
 let opening: Timer | undefined
 
+/** A new game. The side that did not move first in the last one does now. */
 const start = async ($: EngineInterface, mode: Mode, level: Level) => {
-  const fresh = await ask<Played>($, { op: 'new', game: GAME, seed: seed() })
+  const last = await read($, match)
+  const first = last === null ? YOU : 1 - last.first
+  const fresh = await ask<Played>($, { op: 'new', game: GAME, seed: seed(), first })
 
   await update($, match, () => ({
     id: seed(),
@@ -141,8 +144,15 @@ const start = async ($: EngineInterface, mode: Mode, level: Level) => {
     view: fresh.view,
     mode,
     level,
+    first,
     isBotThinking: false,
   }))
+
+  // When the first move is the bot's, it makes it.
+  const now = await read($, match)
+  if (now !== null && isBotToMove(now)) {
+    await scheduleBot($)
+  }
 }
 
 /** A fresh game in the mode and at the level last played. */

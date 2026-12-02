@@ -33,6 +33,14 @@ pub enum Status {
     Draw,
 }
 
+/// How a game is to start.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Setup {
+    /// The seat that moves first. Hosts alternate it from one game to the
+    /// next, so that nobody always has the first move.
+    pub first: Player,
+}
+
 /// What a host draws. It says nothing of terminals or pixels: each host
 /// renders it with its own widgets, so a new game needs no host code.
 #[derive(Debug, Clone, Serialize)]
@@ -86,7 +94,9 @@ pub trait Game {
     type State: Serialize + DeserializeOwned;
     type Action: Serialize + DeserializeOwned;
 
-    fn new_game(rng: &mut Rng) -> Self::State;
+    /// A fresh game. Refuses a setup the game cannot start from, such as a
+    /// first seat it does not have.
+    fn new_game(setup: &Setup, rng: &mut Rng) -> Result<Self::State, String>;
 
     /// Refuses a state that the rules could not have produced. States come
     /// back from hosts, so nothing else may assume one is sound.
@@ -115,7 +125,7 @@ pub struct GameInfo {
 /// game in one list.
 pub trait DynGame: Sync {
     fn info(&self) -> GameInfo;
-    fn new_game(&self, seed: u64) -> Result<(Value, View), String>;
+    fn new_game(&self, setup: Setup, seed: u64) -> Result<(Value, View), String>;
     fn act(&self, state: Value, action: Value) -> Result<(Value, View), String>;
     fn bot(&self, state: Value, level: Level, seed: u64) -> Result<Option<Value>, String>;
 }
@@ -154,8 +164,8 @@ impl<G: Game> DynGame for Erased<G> {
         }
     }
 
-    fn new_game(&self, seed: u64) -> Result<(Value, View), String> {
-        let state = G::new_game(&mut Rng::new(seed));
+    fn new_game(&self, setup: Setup, seed: u64) -> Result<(Value, View), String> {
+        let state = G::new_game(&setup, &mut Rng::new(seed))?;
         Ok((save(&state)?, G::view(&state)))
     }
 

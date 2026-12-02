@@ -127,11 +127,11 @@ test('once clicked, the arrows, Enter and the digits play too', async ($, on) =>
   expect(await drawn('O')).toBeDefined()
 
   // Two players, so the next presses are not answered by a bot: `9` plays
-  // the last cell of a fresh board.
+  // the last cell of a fresh board. It is a new game, so O moves first.
   await ui.pointer({ type: 'down', button: 'left', ...AT.twoPlayers })
   await ui.key({ key: '9' })
-  expect((await drawn('X'))?.bold).toBe(true)
-  expect(await ui.find({ in: 'board', type: 'Text', text: /O to move/ })).toBeDefined()
+  expect((await drawn('O'))?.bold).toBe(true)
+  expect(await ui.find({ in: 'board', type: 'Text', text: /X to move/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -154,6 +154,33 @@ test('opening by hand is always a new game', async ($, on) => {
   await ui.unmount()
 })
 
+test('the first move changes hands with every new game', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const drawn = async (glyph: string) => (await ui.find({ in: 'board', ...mark(glyph) }))?.props
+
+  // The first game is yours to open: the bot waits.
+  await $.command.run(BRB)
+  await clock.advance(1000)
+  expect(await drawn('O')).toBeUndefined()
+
+  // The second is the bot's: it plays without waiting for you.
+  await $.command.run(BRB)
+  await $.command.run(BRB)
+  await clock.advance(1000)
+  expect((await drawn('O'))?.bold).toBe(true)
+  expect(await drawn('X')).toBeUndefined()
+
+  // The third is yours again.
+  await $.command.run(BRB)
+  await $.command.run(BRB)
+  await clock.advance(1000)
+  expect(await drawn('O')).toBeUndefined()
+  await ui.unmount()
+})
+
 test('a finished game gives way to the next by itself', async ($, on) => {
   const clock = world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -168,20 +195,25 @@ test('a finished game gives way to the next by itself', async ($, on) => {
   expect((await word('2 players'))?.bold).toBe(true)
   expect(await word('hard')).toBeUndefined()
 
-  // X takes the top row while O plays below.
+  // This is the second game, so O moves first: it takes the top row while X
+  // plays below.
+  expect(await word('O to move')).toBeDefined()
   for (const [row, column] of [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]] as const) {
     await ui.pointer({ type: 'down', button: 'left', ...AT.cell(row, column) })
     await clock.settle()
   }
-  expect((await word('X wins'))?.bold).toBe(true)
+  expect((await word('O wins'))?.bold).toBe(true)
   // The winning line is lit.
-  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.inverse).toBe(true)
+  expect((await ui.find({ in: 'board', ...mark('O') }))?.props.inverse).toBe(true)
 
   await clock.advance(3000)
-  expect(await word('X wins')).toBeUndefined()
-  // A fresh board: nothing stands on it, in bold or lit.
-  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
+  expect(await word('O wins')).toBeUndefined()
+  // A fresh board, and the first move has changed hands again: nothing
+  // stands on it, and the cell still under the pointer shows the X a press
+  // would place, not in bold.
+  expect(await word('X to move')).toBeDefined()
   expect(await ui.find({ in: 'board', ...mark('O') })).toBeUndefined()
+  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
   // The next game is in the mode the last one was played in.
   expect((await word('2 players'))?.bold).toBe(true)
   await ui.unmount()
@@ -311,7 +343,8 @@ test('where the mod cannot draw the board itself, the cells and words are button
     surface: 'terminal',
   })
   expect(await narrow.find({ type: 'Client' })).toBeUndefined()
-  expect(await narrow.find({ key: 'cell-0' })).toBeDefined()
+  // A word of the settings, not a cell: the bot may have taken any cell.
+  expect((await narrow.find({ key: 'mode-bot' }))?.type).toBe('Button')
   await narrow.unmount()
 })
 

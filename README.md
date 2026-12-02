@@ -54,7 +54,8 @@ it closes when Claude hands the turn back.
   `/brbbit` does the same.
 - `/brb off` stops the board opening by itself, and `/brb on` brings that back.
 
-A finished game starts the next one by itself.
+A finished game starts the next one by itself, and the first move changes
+hands with every game.
 
 ## The game: tic-tac-toe with three marks
 
