@@ -32,17 +32,27 @@ until someone lines up their three.
 The mark that will leave on its owner's next move is drawn faint. It still
 holds its cell until that move is made.
 
-## Try it
+## Install
+
+In Claude Code, type this at the prompt:
+
+```
+/plugin install brbbit --marketplace Oomaxime/brbbit
+```
+
+Answer `y` to add the marketplace, then press Enter to install it for your
+user. BRBbit is active at once, and in every session you start after.
+
+- From a shell: `claude plugin install brbbit --marketplace Oomaxime/brbbit`.
+- In the desktop app: click **+** next to the prompt box, then **Plugins**,
+  **Add marketplace** with `Oomaxime/brbbit`, then **Add plugin**.
+- To remove it: `/plugin uninstall brbbit@brbbit`.
 
 You need [Claude Code](https://claude.com/claude-code) with mods. The mod API
 is in early access and may change between releases; BRBbit was built against
 Claude Code 2.1.333.
 
-From a clone of this repository:
-
-```sh
-claude --plugin-dir adapters/claude-code
-```
+## Play
 
 Give Claude something to do. Three seconds into the turn the board opens, and
 it closes when Claude hands the turn back.
@@ -89,6 +99,7 @@ Install Rust with [rustup](https://rustup.rs). The toolchain file adds the
 WebAssembly target.
 
 ```sh
+claude --plugin-dir adapters/claude-code     # run the mod from your clone
 cargo test                                   # the engine
 ./scripts/build.sh                           # rebuild the WebAssembly module
 ./scripts/check-mod.sh                       # the mod: valid, within its capabilities, tests pass

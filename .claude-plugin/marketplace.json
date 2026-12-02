@@ -1,0 +1,14 @@
+{
+  "name": "brbbit",
+  "description": "BRBbit: tiny games to play while your coding agent works.",
+  "owner": {
+    "name": "The BRBbit contributors"
+  },
+  "plugins": [
+    {
+      "name": "brbbit",
+      "source": "./adapters/claude-code",
+      "description": "A quick game in the band above the prompt, to play while Claude works."
+    }
+  ]
+}
