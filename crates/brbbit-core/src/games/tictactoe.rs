@@ -9,6 +9,7 @@ use serde_json::json;
 
 use crate::game::{Board, Cell, Game, Ghost, Level, Player, Setup, Status, View};
 use crate::rng::Rng;
+use crate::search::{self, Outcome, Strength};
 
 pub const CELLS: u8 = 9;
 pub const MAX_MARKS: usize = 3;
@@ -176,71 +177,32 @@ impl Game for TicTacToe {
     }
 
     fn bot(state: &State, level: Level, rng: &mut Rng) -> Option<Action> {
-        choose(state, Strength::of(level), rng)
-    }
-}
-
-/// How well the bot plays: how many moves ahead it reads, its own included,
-/// and how many moves in a hundred it plays at random instead.
-#[derive(Clone, Copy)]
-struct Strength {
-    depth: u32,
-    blunders: u64,
-}
-
-impl Strength {
-    fn of(level: Level) -> Strength {
-        match level {
-            // Takes a win and blocks a threat it can see, four moves in five:
-            // a casual player who moves first wins about two games in three.
-            Level::Easy => Strength {
-                depth: 2,
-                blunders: 20,
-            },
-            Level::Medium => Strength {
-                depth: 3,
-                blunders: 0,
-            },
-            Level::Hard => Strength {
-                depth: HARD_DEPTH,
-                blunders: 0,
-            },
+        if state.winner.is_some() {
+            return None;
         }
+        search::choose(&Position::of(state), strength_of(level), rng).map(|cell| Action { cell })
     }
 }
 
-fn choose(state: &State, strength: Strength, rng: &mut Rng) -> Option<Action> {
-    if state.winner.is_some() {
-        return None;
+/// How well the bot plays at each level.
+fn strength_of(level: Level) -> Strength {
+    match level {
+        // Takes a win and blocks a threat it can see, four moves in five:
+        // a casual player who moves first wins about two games in three.
+        Level::Easy => Strength {
+            depth: 2,
+            blunders: 20,
+        },
+        Level::Medium => Strength {
+            depth: 3,
+            blunders: 0,
+        },
+        Level::Hard => Strength {
+            depth: HARD_DEPTH,
+            blunders: 0,
+        },
     }
-    let position = Position::of(state);
-    let open: Vec<u8> = position.open().collect();
-
-    if rng.chance(strength.blunders) {
-        return Some(Action {
-            cell: open[rng.below(open.len())],
-        });
-    }
-
-    let scored: Vec<(u8, i32)> = open
-        .iter()
-        .map(|&cell| (cell, position.score_of(cell, strength.depth)))
-        .collect();
-    let best = scored.iter().map(|&(_, score)| score).max()?;
-    let choices: Vec<u8> = scored
-        .iter()
-        .filter(|&&(_, score)| score == best)
-        .map(|&(cell, _)| cell)
-        .collect();
-
-    Some(Action {
-        cell: choices[rng.below(choices.len())],
-    })
 }
-
-/// A win is worth this much less one point per move it takes, so the search
-/// prefers the quickest win and the slowest loss.
-const WIN: i32 = 1_000;
 
 /// Far enough to see every forced win a person could set up, and still
 /// instant: at most six cells are taken, so a move has three to nine replies.
@@ -273,14 +235,18 @@ impl Position {
             taken | mask(&self.marks[player][..self.held[player]])
         })
     }
+}
 
-    fn open(&self) -> impl Iterator<Item = u8> {
+impl search::Position for Position {
+    /// The cell to mark.
+    type Move = u8;
+
+    fn moves(&self) -> impl Iterator<Item = u8> {
         let taken = self.taken();
         (0..CELLS).filter(move |cell| taken & (1 << cell) == 0)
     }
 
-    /// The position after the side to move marks `cell`, and whether that won.
-    fn play(&self, cell: u8) -> (Position, bool) {
+    fn play(&self, cell: u8) -> (Position, Outcome) {
         let mut next = *self;
         let player = self.to_move;
         let marks = &mut next.marks[player];
@@ -291,43 +257,13 @@ impl Position {
             marks[next.held[player]] = cell;
             next.held[player] += 1;
         }
-        let has_won = is_line(&marks[..next.held[player]]);
-        next.to_move = 1 - player;
-        (next, has_won)
-    }
-
-    /// What marking `cell` is worth to the side to move, reading `depth`
-    /// moves ahead in all, this one included.
-    fn score_of(&self, cell: u8, depth: u32) -> i32 {
-        let (next, has_won) = self.play(cell);
-        if has_won {
-            WIN
+        let outcome = if is_line(&marks[..next.held[player]]) {
+            Outcome::Wins
         } else {
-            -next.search(depth - 1, 1, -WIN, WIN)
-        }
-    }
-
-    /// Negamax with alpha-beta pruning: the best score the side to move can
-    /// force within `depth` moves, 0 where the search sees no end.
-    fn search(&self, depth: u32, ply: i32, mut alpha: i32, beta: i32) -> i32 {
-        if depth == 0 {
-            return 0;
-        }
-        let mut best = -WIN;
-        for cell in self.open() {
-            let (next, has_won) = self.play(cell);
-            let score = if has_won {
-                WIN - ply
-            } else {
-                -next.search(depth - 1, ply + 1, -beta, -alpha)
-            };
-            best = best.max(score);
-            alpha = alpha.max(score);
-            if alpha >= beta {
-                break;
-            }
-        }
-        best
+            Outcome::Continues
+        };
+        next.to_move = 1 - player;
+        (next, outcome)
     }
 }
 

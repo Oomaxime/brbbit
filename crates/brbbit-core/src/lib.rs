@@ -12,5 +12,6 @@ pub mod game;
 pub mod games;
 pub mod protocol;
 pub mod rng;
+pub mod search;
 
 pub use protocol::handle;
