@@ -1,0 +1,176 @@
+//! What every game implements, and the view model every host draws.
+
+use std::marker::PhantomData;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::rng::Rng;
+
+/// A player's seat: 0 moves first.
+pub type Player = u8;
+
+/// How strong the built-in opponent plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Easy,
+    Medium,
+    Hard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Status {
+    #[serde(rename_all = "camelCase")]
+    Playing {
+        to_move: Player,
+    },
+    Won {
+        winner: Player,
+    },
+    Draw,
+}
+
+/// What a host draws. It says nothing of terminals or pixels: each host
+/// renders it with its own widgets, so a new game needs no host code.
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    pub status: Status,
+    /// Moves played so far. Hosts use it to tell a stale view from a fresh one.
+    pub turn: u32,
+    pub board: Board,
+    /// One line about the position, in the game's own terms ("X to move").
+    pub caption: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Board {
+    pub rows: u8,
+    pub cols: u8,
+    /// Row by row, `rows * cols` of them.
+    pub cells: Vec<Cell>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Cell {
+    /// What stands on the cell; empty for nothing.
+    pub glyph: String,
+    /// A color slot the host maps to its palette: a player's seat, a gem's kind.
+    pub tone: Option<u8>,
+    /// Drawn faint: about to leave the board.
+    pub dim: bool,
+    /// Drawn strong: part of a winning line, or selected.
+    pub highlight: bool,
+    /// The action pressing this cell sends back, if pressing it does anything.
+    pub action: Option<Value>,
+    /// What pressing the cell would put on it, for a host to hint at under
+    /// the pointer.
+    pub ghost: Option<Ghost>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Ghost {
+    pub glyph: String,
+    pub tone: u8,
+}
+
+/// A game's rules. States and actions are plain data, so a host can store
+/// them, send them over a network and replay them.
+pub trait Game {
+    const ID: &'static str;
+    const TITLE: &'static str;
+    const PLAYERS: u8;
+
+    type State: Serialize + DeserializeOwned;
+    type Action: Serialize + DeserializeOwned;
+
+    fn new_game(rng: &mut Rng) -> Self::State;
+
+    /// Refuses a state that the rules could not have produced. States come
+    /// back from hosts, so nothing else may assume one is sound.
+    fn check(state: &Self::State) -> Result<(), String>;
+
+    fn apply(state: &mut Self::State, action: &Self::Action) -> Result<(), String>;
+
+    fn view(state: &Self::State) -> View;
+
+    /// The built-in opponent's move, or `None` for a game that has none or a
+    /// position with no move to make.
+    fn bot(state: &Self::State, level: Level, rng: &mut Rng) -> Option<Self::Action> {
+        let _ = (state, level, rng);
+        None
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GameInfo {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub players: u8,
+}
+
+/// A [`Game`] with its types erased to JSON, so the protocol can hold every
+/// game in one list.
+pub trait DynGame: Sync {
+    fn info(&self) -> GameInfo;
+    fn new_game(&self, seed: u64) -> Result<(Value, View), String>;
+    fn act(&self, state: Value, action: Value) -> Result<(Value, View), String>;
+    fn bot(&self, state: Value, level: Level, seed: u64) -> Result<Option<Value>, String>;
+}
+
+pub struct Erased<G>(PhantomData<fn() -> G>);
+
+impl<G> Erased<G> {
+    pub const fn new() -> Self {
+        Erased(PhantomData)
+    }
+}
+
+impl<G> Default for Erased<G> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn load<G: Game>(state: Value) -> Result<G::State, String> {
+    let state: G::State =
+        serde_json::from_value(state).map_err(|error| format!("unreadable state: {error}"))?;
+    G::check(&state)?;
+    Ok(state)
+}
+
+fn save<T: Serialize>(value: &T) -> Result<Value, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+impl<G: Game> DynGame for Erased<G> {
+    fn info(&self) -> GameInfo {
+        GameInfo {
+            id: G::ID,
+            title: G::TITLE,
+            players: G::PLAYERS,
+        }
+    }
+
+    fn new_game(&self, seed: u64) -> Result<(Value, View), String> {
+        let state = G::new_game(&mut Rng::new(seed));
+        Ok((save(&state)?, G::view(&state)))
+    }
+
+    fn act(&self, state: Value, action: Value) -> Result<(Value, View), String> {
+        let mut state = load::<G>(state)?;
+        let action: G::Action = serde_json::from_value(action)
+            .map_err(|error| format!("unreadable action: {error}"))?;
+        G::apply(&mut state, &action)?;
+        Ok((save(&state)?, G::view(&state)))
+    }
+
+    fn bot(&self, state: Value, level: Level, seed: u64) -> Result<Option<Value>, String> {
+        let state = load::<G>(state)?;
+        G::bot(&state, level, &mut Rng::new(seed))
+            .map(|action| save(&action))
+            .transpose()
+    }
+}

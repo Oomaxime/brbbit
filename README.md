@@ -1,0 +1,118 @@
+# BRBbit 🐸
+
+Tiny games to play while your coding agent works.
+
+Claude says "brb" and goes off to work. A few seconds later a small board
+opens just above the prompt. You make a move, Claude keeps working, and when
+Claude is back the board steps aside, the game keeping its place for the next
+turn.
+
+```
+    ╷   ╷
+  X │ · │ O      bot · 2 players
+╶───┼───┼───╴    easy · medium · hard
+  · │ O │ ·
+╶───┼───┼───╴
+  X │ X │ ·
+    ╵   ╵
+```
+
+It is drawn to pass for a part of Claude Code: no frame, no title, nothing to
+learn first.
+
+BRBbit is an early prototype: one game, in Claude Code. More games and more
+coding agents are where it is going, and [you can help](#contributing).
+
+## The game: tic-tac-toe with three marks
+
+Each player holds at most three marks. When you place a fourth, your oldest
+mark leaves the board. The board never fills, so there is no draw: play goes on
+until someone lines up their three.
+
+The mark that will leave on its owner's next move is drawn faint. It still
+holds its cell until that move is made.
+
+## Try it
+
+You need [Claude Code](https://claude.com/claude-code) with mods. The mod API
+is in early access and may change between releases; BRBbit was built against
+Claude Code 2.1.333.
+
+From a clone of this repository:
+
+```sh
+claude --plugin-dir adapters/claude-code
+```
+
+Give Claude something to do. Three seconds into the turn the board opens, and
+it closes when Claude hands the turn back.
+
+- Click a free cell to play. The pointer shows the mark you would place.
+- Once you have clicked the board, the arrow keys move over the cells, Enter
+  plays, and `1` to `9` play a cell directly. Esc returns to the prompt.
+- Click `bot` or `2 players` to change the mode, and `easy`, `medium` or `hard`
+  to change the level.
+- `/brb` opens or closes the board by hand, even while Claude is working.
+  `/brbbit` does the same.
+- `/brb off` stops the board opening by itself, and `/brb on` brings that back.
+
+A finished game starts the next one by itself.
+
+## How it is built
+
+```
+crates/brbbit-core     the rules, the bot and the view of each game, in Rust
+crates/brbbit-wasm     the same engine as a WebAssembly module
+adapters/claude-code   the Claude Code mod: draws the view, sends back moves
+```
+
+The engine keeps nothing between calls. A host holds a game's state as JSON
+and hands it back with each request, and the engine answers the next state and
+a view to draw. That gives three things:
+
+- **One engine for every coding agent.** The WebAssembly module has no imports,
+  so any plugin system that runs JavaScript can load it. An adapter is a thin
+  layer that draws the view with the host's own widgets.
+- **A new game needs no adapter code.** The view describes a board of cells,
+  not tic-tac-toe.
+- **Moves can be checked elsewhere.** The engine refuses any move or state the
+  rules could not have produced, so a server can replay a game with the same
+  code.
+
+The bot is a game-tree search (negamax with alpha-beta pruning). It reads two,
+three or ten moves ahead depending on the level and answers in a few
+milliseconds. No model is called.
+
+## Build and test
+
+Install Rust with [rustup](https://rustup.rs). The toolchain file adds the
+WebAssembly target.
+
+```sh
+cargo test                                   # the engine
+./scripts/build.sh                           # rebuild the WebAssembly module
+claude plugin validate adapters/claude-code  # check the mod as Claude Code reads it
+claude plugin test adapters/claude-code      # the mod's tests
+```
+
+`adapters/claude-code/hooks/engine.wasm` is committed so that the mod works
+straight from a clone. Rebuild it whenever the engine changes. The build runs
+in a pinned container, so it needs Docker, and it gives the same file on every
+machine: CI rebuilds the module and refuses a committed file that differs.
+
+## Where it is going
+
+- More games on the same engine.
+- Adapters for other coding agents, such as Pi and OpenCode.
+- Playing against another person online.
+
+## Contributing
+
+Ideas, bug reports, new games and new adapters are all welcome.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how the code is laid out and how to
+get a change merged. Work lands on the `develop` branch; `main` holds what
+people install.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

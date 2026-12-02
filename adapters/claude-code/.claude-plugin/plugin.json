@@ -1,0 +1,10 @@
+{
+  "name": "brbbit",
+  "version": "0.1.0",
+  "description": "A quick game in the band above the prompt, to play while Claude works.",
+  "author": {
+    "name": "The BRBbit contributors"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

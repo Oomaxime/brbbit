@@ -1,0 +1,9 @@
+[toolchain]
+# An exact version, not "stable": the committed WebAssembly module must come
+# out the same on every machine, and CI checks that it does (scripts/build.sh).
+# To move to a newer compiler, change this, run ./scripts/build.sh and commit
+# the rebuilt module with it.
+channel = "1.91.0"
+components = ["rustfmt", "clippy"]
+# The engine ships as WebAssembly inside each harness plugin.
+targets = ["wasm32-unknown-unknown"]

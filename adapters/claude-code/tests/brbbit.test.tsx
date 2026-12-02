@@ -1,0 +1,335 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+const BAND = {
+  plugin: 'brbbit',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 12,
+    bodyColumns: 100,
+    scroll: { offset: 0, bodyRows: 12 },
+    view: {},
+  },
+} as const
+
+// `/brb`, as typed in the prompt.
+const BRB = {
+  command: 'brb',
+  args: '',
+  origin: { kind: 'composer' },
+  presentation: { isFullscreen: true, columns: 200 },
+} as const
+
+const TURN_DONE = {
+  answer: 'done',
+  durationMs: 9000,
+  isAborted: false,
+  turnId: 'turn-1',
+  reason: 'answer',
+} as const
+
+// Where things stand in what `hooks/board.tsx` draws: the board first, a row
+// of strokes and then a cell every two rows; beside the first cells, after a
+// gap, `bot · 2 players` and under it `easy · medium · hard`.
+const AT = {
+  cell: (row: number, column: number) => ({ x: [2, 6, 10][column] ?? 0, y: 1 + row * 2 }),
+  bot: { x: 18, y: 1 },
+  twoPlayers: { x: 25, y: 1 },
+  hard: { x: 34, y: 2 },
+}
+
+// Nothing sits beneath the plugin in a test: these hooks stand for the engine.
+const world = (on: On) => {
+  on('command.register', () => ({ value: { command: 'brb' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', () => ({ turnId: 'turn-1' }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('ui.toast', () => ({ value: undefined }))
+  // The real engine.wasm, as the mod read it from its own folder.
+  on('wasm.compile', (_, e) => ({ value: { base64: e.base64 } }))
+  mock.store(on)
+
+  return mock.clock(on)
+}
+
+/** A mark as the mod's own drawing shows it, or as the Buttons' fallback does. */
+const mark = (glyph: string) => ({ type: 'Text', text: new RegExp(`^ +${glyph} +$`) }) as const
+
+test('/brb opens the board and /brb again closes it', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+
+  await $.command.run(BRB)
+  expect((await ui.find({ type: 'Client' }))?.key).toBe('board')
+  // Every cell spans what the middle one does: the lines run half a cell
+  // past the edge cells, sideways and, on a row of their own, up and down.
+  expect((await ui.find({ in: 'board', type: 'Text', text: /┼/ }))?.text).toBe('╶───┼───┼───╴')
+  expect((await ui.find({ in: 'board', type: 'Text', text: /╷/ }))?.text).toBe('    ╷   ╷    ')
+  expect((await ui.find({ in: 'board', type: 'Text', text: /╵/ }))?.text).toBe('    ╵   ╵    ')
+
+  await $.command.run(BRB)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+
+  // `/brbbit`, the name spelled out, does the same.
+  await $.command.run({ ...BRB, command: 'brbbit' })
+  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a click plays the cell, and the pointer shows the mark it would place', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const drawn = async (glyph: string) => (await ui.find({ in: 'board', ...mark(glyph) }))?.props
+
+  // A click on a rule, on the strokes or outside the board plays nothing.
+  await ui.pointer({ type: 'down', button: 'left', x: 2, y: 2 })
+  await ui.pointer({ type: 'down', button: 'left', x: 2, y: 0 })
+  await ui.pointer({ type: 'down', button: 'left', x: -3, y: 9 })
+  expect(await drawn('X')).toBeUndefined()
+
+  // Over a free cell: an X in plain weight, neither a standing mark nor an
+  // inverted bar.
+  await ui.pointer({ type: 'move', ...AT.cell(1, 1) })
+  expect(await drawn('X')).toMatchObject({ color: 'claude' })
+  expect((await drawn('X'))?.bold).toBeFalsy()
+  expect((await drawn('X'))?.inverse).toBeFalsy()
+
+  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  expect((await drawn('X'))?.bold).toBe(true)
+  expect(await drawn('O')).toBeUndefined()
+
+  // The bot answers after its pause.
+  await clock.advance(1000)
+  expect(await drawn('O')).toBeDefined()
+  await ui.unmount()
+})
+
+test('once clicked, the arrows, Enter and the digits play too', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const drawn = async (glyph: string) => (await ui.find({ in: 'board', ...mark(glyph) }))?.props
+
+  // The first arrow lands on the center; the mark it would place shows there.
+  await ui.key({ key: 'down' })
+  expect((await drawn('X'))?.bold).toBeFalsy()
+  await ui.key({ key: 'return' })
+  expect((await drawn('X'))?.bold).toBe(true)
+
+  await clock.advance(1000)
+  expect(await drawn('O')).toBeDefined()
+
+  // Two players, so the next presses are not answered by a bot: `9` plays
+  // the last cell of a fresh board.
+  await ui.pointer({ type: 'down', button: 'left', ...AT.twoPlayers })
+  await ui.key({ key: '9' })
+  expect((await drawn('X'))?.bold).toBe(true)
+  expect(await ui.find({ in: 'board', type: 'Text', text: /O to move/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('opening by hand is always a new game', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  await clock.advance(1000)
+  expect(await ui.find({ in: 'board', ...mark('X') })).toBeDefined()
+
+  await $.command.run(BRB)
+  await $.command.run(BRB)
+  // No mark stands on the fresh board. The pointer has not moved, so the cell
+  // it is over, free again, shows the mark a press would place: not in bold.
+  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
+  expect(await ui.find({ in: 'board', ...mark('O') })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a finished game gives way to the next by itself', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const word = async (text: string) =>
+    (await ui.find({ in: 'board', type: 'Text', text: new RegExp(`^${text}$`) }))?.props
+
+  // Two players on one keyboard: no bot between the presses, and no level.
+  await ui.pointer({ type: 'down', button: 'left', ...AT.twoPlayers })
+  expect((await word('2 players'))?.bold).toBe(true)
+  expect(await word('hard')).toBeUndefined()
+
+  // X takes the top row while O plays below.
+  for (const [row, column] of [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]] as const) {
+    await ui.pointer({ type: 'down', button: 'left', ...AT.cell(row, column) })
+    await clock.settle()
+  }
+  expect((await word('X wins'))?.bold).toBe(true)
+  // The winning line is lit.
+  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.inverse).toBe(true)
+
+  await clock.advance(3000)
+  expect(await word('X wins')).toBeUndefined()
+  // A fresh board: nothing stands on it, in bold or lit.
+  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
+  expect(await ui.find({ in: 'board', ...mark('O') })).toBeUndefined()
+  // The next game is in the mode the last one was played in.
+  expect((await word('2 players'))?.bold).toBe(true)
+  await ui.unmount()
+})
+
+test('a click on a word sets the level, and the mode already chosen changes nothing', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const word = async (text: string) =>
+    (await ui.find({ in: 'board', type: 'Text', text: new RegExp(`^${text}$`) }))?.props
+
+  expect((await word('medium'))?.bold).toBe(true)
+  // Under the pointer, a word that is not chosen is underlined.
+  await ui.pointer({ type: 'move', ...AT.hard })
+  expect((await word('hard'))?.underline).toBe(true)
+
+  await ui.pointer({ type: 'down', button: 'left', ...AT.hard })
+  expect((await word('hard'))?.bold).toBe(true)
+  expect((await word('medium'))?.bold).toBeFalsy()
+
+  // `bot` is already chosen: a click on it does not start the game over.
+  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  await ui.pointer({ type: 'down', button: 'left', ...AT.bot })
+  expect(await ui.find({ in: 'board', ...mark('X') })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the board opens a few seconds into a turn and steps aside when Claude is done', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.turn.start({ text: 'refactor this', turnId: 'turn-1' })
+  // Not at once: a quick answer should not make it flash.
+  await clock.advance(1000)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  await ui.pointer({ type: 'down', button: 'left', ...AT.cell(1, 1) })
+  await clock.advance(1000)
+
+  await $.turn.complete(TURN_DONE)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+
+  // The next turn finds the game where it was left.
+  await $.turn.start({ text: 'and now the tests', turnId: 'turn-1' })
+  await clock.advance(4000)
+  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBe(true)
+  expect(await ui.find({ in: 'board', ...mark('O') })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a turn that ends at once never opens the board', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.turn.start({ text: 'hi', turnId: 'turn-1' })
+  await clock.advance(1000)
+  await $.turn.complete(TURN_DONE)
+  await clock.advance(10_000)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('/brb off stops the board opening by itself, and /brb still opens it', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...BRB, args: 'off' })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.turn.start({ text: 'refactor this', turnId: 'turn-1' })
+  await clock.advance(10_000)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+
+  // Opened by hand, it stays when the turn ends.
+  await $.command.run(BRB)
+  await $.turn.complete(TURN_DONE)
+  expect(await ui.find({ type: 'Client' })).toBeDefined()
+
+  await $.command.run({ ...BRB, args: 'on' })
+  await $.command.run(BRB)
+  await $.turn.start({ text: 'again', turnId: 'turn-1' })
+  await clock.advance(4000)
+  expect(await ui.find({ type: 'Client' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('where the mod cannot draw the board itself, the cells and words are buttons', async ($, on) => {
+  const clock = world(on)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(BRB)
+
+  for (const surface of ['vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+
+    expect(await ui.find({ type: 'Client' })).toBeUndefined()
+    expect(await ui.find({ key: 'cell-0' })).toBeDefined()
+    expect((await ui.find({ key: 'level-medium' }))?.props.label).toBe('medium, selected')
+    // No digit or letter typed by mistake plays a cell or changes a setting.
+    for (const key of ['cell-0', 'level-easy', 'mode-bot', 'mode-local']) {
+      expect((await ui.find({ key }))?.props.hotkey).toBeUndefined()
+    }
+    await ui.unmount()
+  }
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await ui.press({ key: 'cell-4' })
+  expect(await ui.find(mark('X'))).toBeDefined()
+  // No cell takes a press while the bot is thinking.
+  expect(await ui.find({ key: 'cell-0' })).toBeUndefined()
+  await clock.advance(1000)
+  expect(await ui.find(mark('O'))).toBeDefined()
+
+  await ui.press({ key: 'level-hard' })
+  expect((await ui.find({ key: 'level-hard' }))?.props.label).toBe('hard, selected')
+  await ui.unmount()
+
+  // A terminal too narrow for the drawing falls back the same way.
+  const narrow = await $.ui.mount({
+    ...BAND,
+    props: { ...BAND.props, bodyColumns: 30 },
+    surface: 'terminal',
+  })
+  expect(await narrow.find({ type: 'Client' })).toBeUndefined()
+  expect(await narrow.find({ key: 'cell-0' })).toBeDefined()
+  await narrow.unmount()
+})
+
+test('a survey takes the band back while it asks', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(BRB)
+
+  const ui = await $.ui.mount({
+    ...BAND,
+    props: { ...BAND.props, hasSurvey: true },
+    surface: 'terminal',
+  })
+
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  await ui.unmount()
+})
