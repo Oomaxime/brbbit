@@ -1,0 +1,23 @@
+{
+  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files, runs programs or reaches the network.",
+  "calls": [
+    "clock.after",
+    "command.register",
+    "state.get",
+    "state.set",
+    "store.get",
+    "store.set",
+    "ui.resolve",
+    "ui.toast",
+    "wasm.compile"
+  ],
+  "events": [
+    "command.run",
+    "session.start",
+    "turn.complete",
+    "turn.start",
+    "ui.message",
+    "ui.render"
+  ],
+  "wasmImports": []
+}

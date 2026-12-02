@@ -32,17 +32,27 @@ until someone lines up their three.
 The mark that will leave on its owner's next move is drawn faint. It still
 holds its cell until that move is made.
 
-## Try it
+## Install
+
+In Claude Code, type this at the prompt:
+
+```
+/plugin install brbbit --marketplace Oomaxime/brbbit
+```
+
+Answer `y` to add the marketplace, then press Enter to install it for your
+user. BRBbit is active at once, and in every session you start after.
+
+- From a shell: `claude plugin install brbbit --marketplace Oomaxime/brbbit`.
+- In the desktop app: click **+** next to the prompt box, then **Plugins**,
+  **Add marketplace** with `Oomaxime/brbbit`, then **Add plugin**.
+- To remove it: `/plugin uninstall brbbit@brbbit`.
 
 You need [Claude Code](https://claude.com/claude-code) with mods. The mod API
 is in early access and may change between releases; BRBbit was built against
 Claude Code 2.1.333.
 
-From a clone of this repository:
-
-```sh
-claude --plugin-dir adapters/claude-code
-```
+## Play
 
 Give Claude something to do. Three seconds into the turn the board opens, and
 it closes when Claude hands the turn back.
@@ -89,10 +99,10 @@ Install Rust with [rustup](https://rustup.rs). The toolchain file adds the
 WebAssembly target.
 
 ```sh
+claude --plugin-dir adapters/claude-code     # run the mod from your clone
 cargo test                                   # the engine
 ./scripts/build.sh                           # rebuild the WebAssembly module
-claude plugin validate adapters/claude-code  # check the mod as Claude Code reads it
-claude plugin test adapters/claude-code      # the mod's tests
+./scripts/check-mod.sh                       # the mod: valid, within its capabilities, tests pass
 ```
 
 `adapters/claude-code/hooks/engine.wasm` is committed so that the mod works
@@ -105,6 +115,14 @@ machine: CI rebuilds the module and refuses a committed file that differs.
 - More games on the same engine.
 - Adapters for other coding agents, such as Pi and OpenCode.
 - Playing against another person online.
+
+## What it can do on your machine
+
+Nothing beyond the game. The engine is WebAssembly with no imports, so it
+cannot touch files, the network or other programs. The mod asks Claude Code
+only for a timer, its own command, its own state, drawing and loading the
+engine, and CI fails if a change makes it ask for more. [SECURITY.md](SECURITY.md)
+has the details.
 
 ## Contributing
 

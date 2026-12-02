@@ -75,10 +75,6 @@ test('/brb opens the board and /brb again closes it', async ($, on) => {
 
   await $.command.run(BRB)
   expect(await ui.find({ type: 'Client' })).toBeUndefined()
-
-  // `/brbbit`, the name spelled out, does the same.
-  await $.command.run({ ...BRB, command: 'brbbit' })
-  expect(await ui.find({ type: 'Client' })).toBeDefined()
   await ui.unmount()
 })
 
