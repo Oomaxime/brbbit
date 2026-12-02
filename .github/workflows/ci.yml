@@ -11,6 +11,21 @@ permissions:
   contents: read
 
 jobs:
+  # `main` is the default branch, so GitHub proposes it as the base of every
+  # new pull request. Work goes into `develop`; only `develop` goes into `main`.
+  base:
+    name: Base branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull requests into main come from develop
+        if: >
+          github.event_name == 'pull_request' && github.base_ref == 'main' &&
+          (github.head_ref != 'develop' ||
+          github.event.pull_request.head.repo.full_name != github.repository)
+        run: |
+          echo "::error::Open this pull request into develop, not main: use Edit, next to its title, to change the base branch."
+          exit 1
+
   engine:
     name: Engine
     runs-on: ubuntu-latest

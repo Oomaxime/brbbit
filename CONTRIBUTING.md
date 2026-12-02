@@ -18,8 +18,9 @@ the direction before you spend time on it.
 1. Fork the repository on GitHub and clone your fork.
 2. Start a branch from `develop`: `git switch -c my-change origin/develop`.
 3. Make the change and run the checks under [Setup](#setup).
-4. Push the branch to your fork and open a pull request. It targets `develop`
-   by default.
+4. Push the branch to your fork and open a pull request **into `develop`**.
+   GitHub proposes `main` as the base: change it to `develop` before you
+   create the pull request, or with **Edit** next to its title afterwards.
 5. CI runs on the pull request, and a maintainer reviews it. Push more commits
    to the same branch to answer the review.
 6. Once it is approved and CI is green, a maintainer merges it.
@@ -28,9 +29,10 @@ the direction before you spend time on it.
 
 - **`develop`** is where work lands. Branch from it and open pull requests
   into it.
-- **`main`** holds what people install. It is protected: nobody pushes to it,
-  and it only moves when a maintainer merges `develop` into it through a pull
-  request with green CI.
+- **`main`** holds what people install: it is the default branch, the one
+  the install command reads. It is protected: nobody pushes to it, and it only
+  moves when a maintainer merges `develop` into it through a pull request with
+  green CI. A pull request into `main` from anywhere else fails CI.
 
 ## Setup
 

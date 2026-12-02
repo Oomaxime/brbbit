@@ -365,6 +365,11 @@ export const register: Register = on => {
       await update($, isAuto, () => auto)
     }
 
+    // Load the engine now, so the board is ready the moment a turn calls for
+    // it. A session that cannot load it still starts; opening the board then
+    // fails where it is asked for.
+    await ask($, { op: 'games' }).catch(() => undefined)
+
     const stored = await $.store.get('tally').catch(() => undefined)
     if (isTally(stored)) {
       await update($, tally, () => ({ wins: stored.wins, losses: stored.losses }))
@@ -404,9 +409,6 @@ export const register: Register = on => {
       opening = undefined
 
       if ((await read($, isAuto)) && !(await read($, isShown))) {
-        // Load the engine now, without holding the turn up for it, so the
-        // board is ready the moment it is due.
-        void ask($, { op: 'games' }).catch(() => undefined)
         opening = $.clock.after(AUTO_DELAY_MS, () => {
           void openIfStillWorking($).catch(() => undefined)
         })
