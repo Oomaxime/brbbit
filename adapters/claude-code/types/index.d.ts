@@ -32,6 +32,8 @@ declare module 'claude-code' {
     brbbit: {
       session: Shaped<Stored | null>
       room: Shaped<Seated | null>
+      /** Whether the game being played in the room is the last: Claude is done. */
+      isLastGame: boolean
       /** Whether the board was opened to stay, as `/brb` opens it. */
       isOpenedByHand: boolean
       /** Whether the board was opened, with the button, for the turn that was running. */

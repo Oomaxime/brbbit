@@ -497,6 +497,7 @@ mod tests {
         assert_eq!(left.status, StatusCode::NO_CONTENT);
         let alone = ask(&server, ANN, "GET", &room, Some(&ann), "").await;
         assert_eq!(alone.body["snapshot"]["isOtherAway"], true);
+        assert_eq!(alone.body["snapshot"]["isOtherGone"], true);
         ask(&server, ANN, "DELETE", &seat, Some(&ann), "").await;
         let gone = ask(&server, ANN, "GET", &room, Some(&ann), "").await;
         assert_eq!(gone.status, StatusCode::NOT_FOUND);
@@ -534,6 +535,7 @@ mod tests {
             "game",
             "isFull",
             "isOtherAway",
+            "isOtherGone",
             "isPublic",
             "revision",
             "room",

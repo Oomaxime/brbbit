@@ -74,6 +74,10 @@ hands with every game.
 - You play in turn, and the first move changes hands with every game. `/brb`
   closes the board and leaves the room.
 
+A game against someone is never cut short. When Claude is done the board
+stays until the game being played is over, shows who won, and steps aside
+then. When the other player leaves, you are given back to the bot at once.
+
 Online or with a friend, a game server keeps the room and checks every move.
 BRBbit comes set to the project's own, and asks it nothing until you click
 `online` or type one of those two commands.

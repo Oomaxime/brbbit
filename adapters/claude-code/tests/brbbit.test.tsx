@@ -706,6 +706,8 @@ type Kept = {
   isOtherAway: boolean
   /** Opened for anyone, by someone who asked for an opponent. */
   isPublic?: boolean
+  /** The other seat was given up. */
+  isOtherGone?: boolean
 }
 
 /**
@@ -731,6 +733,7 @@ const gameServer = (on: On) => {
       isFull: room.keys.length === 2,
       isPublic: room.isPublic === true,
       isOtherAway: room.isOtherAway,
+      isOtherGone: room.isOtherGone === true,
       state: { marks: room.marks, toMove: room.toMove, winner: room.winner },
     }
 
@@ -838,6 +841,26 @@ const gameServer = (on: On) => {
       const room = rooms.get(code)
       room?.keys.push(KEYS[1])
       if (room !== undefined) {
+        room.revision += 1
+      }
+    },
+    /** The game in the room ends, won by `winner` with the top row. */
+    finish(code: string, winner: 0 | 1) {
+      const room = rooms.get(code)
+      if (room !== undefined) {
+        room.marks = winner === 0 ? [[0, 1, 2], [3, 4]] : [[3, 4, 8], [0, 1, 2]]
+        room.toMove = winner
+        room.winner = winner
+        room.revision += 1
+      }
+    },
+    /** The next game opens in the room, the other seat moving first. */
+    next(code: string) {
+      const room = rooms.get(code)
+      if (room !== undefined) {
+        room.marks = [[], []]
+        room.toMove = 1
+        room.winner = null
         room.revision += 1
       }
     },
@@ -1347,5 +1370,203 @@ test('drawn with Buttons, a press means what it means on the mod\'s own drawing'
   expect(await chosen('mode-bot')).toBe('bot, selected')
   await ui.press({ key: 'level-hard' })
   expect(await chosen('level-hard')).toBe('hard, selected')
+  await ui.unmount()
+})
+
+test('when Claude is done, a game against someone goes on to its end, and the board steps aside then', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+
+  // Claude works. The person opens the board with the button, finds an
+  // opponent and plays.
+  await $.session.state({ status: 'busy' })
+  await ui.pointer(PRESS)
+  await click('set:mode:online')
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  await click('cell:4')
+  expect(await marksOn(ui)).toBe('....X....')
+
+  // Claude hands the turn back in the middle of the game: nothing is cut.
+  // Someone is at the other end of the board.
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBe('board')
+  expect(await marksOn(ui)).toBe('....X....')
+  // However long the game then takes.
+  await clock.advance(90_000)
+  expect(await drawn(ui)).toBe('board')
+  expect(server.sent.some(request => request.method === 'DELETE')).toBe(false)
+  expect(toasts).toEqual([])
+
+  // The game ends. Its result stays up for a moment, and then the board
+  // steps aside and the seat is given up.
+  server.finish('PQRSTU', 1)
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBe('You lose')
+  expect(await drawn(ui)).toBe('board')
+  await clock.advance(2000)
+  expect(await drawn(ui)).toBeUndefined()
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(toasts).toEqual([])
+
+  // At the next turn the button is back, as after any game.
+  await $.session.state({ status: 'busy' })
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('play')
+  await ui.unmount()
+})
+
+test('with Claude back at work before the game ends, the room goes on', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+
+  await $.session.state({ status: 'busy' })
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+
+  // The turn ends, and another starts while the game is still being played.
+  await $.session.state({ status: 'idle' })
+  await $.session.state({ status: 'busy' })
+
+  // The game ends during that turn: the next one opens, and nobody leaves.
+  server.finish('K7QF2M', 0)
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBe('You win')
+  await clock.advance(3000)
+  server.next('K7QF2M')
+  await clock.advance(1500)
+  expect(await drawn(ui)).toBe('board')
+  expect(await marksOn(ui)).toBe('.........')
+  expect(server.sent.some(request => request.method === 'DELETE')).toBe(false)
+  await ui.unmount()
+})
+
+test('when Claude is done, looking for an opponent stops, and a friend is still expected', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+
+  // Nobody has come yet: there is no game to wait for the end of.
+  await $.session.state({ status: 'busy' })
+  await ui.pointer(PRESS)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  expect(await noteOn(ui)).toBe('Looking for an opponent')
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBeUndefined()
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(toasts).toEqual([])
+
+  // A friend was given a code: the room is kept for them, and the first
+  // game they play is played to its end.
+  await $.session.state({ status: 'busy' })
+  await brb($, 'invite')
+  await $.session.state({ status: 'idle' })
+  expect(await noteOn(ui)).toBe('Waiting for a friend · K7QF2M')
+  await clock.advance(60_000)
+  expect(await drawn(ui)).toBe('board')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  expect(await pressable(ui)).toBe(9)
+  server.finish('K7QF2M', 0)
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBe('You win')
+  await clock.advance(2000)
+  expect(await drawn(ui)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a board opened while Claude rests is not closed by the end of a game', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  // No turn runs and none ends: the person plays for as long as they like.
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  server.finish('K7QF2M', 0)
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBe('You win')
+  await clock.advance(5000)
+  server.next('K7QF2M')
+  await clock.advance(1500)
+  expect(await drawn(ui)).toBe('board')
+  expect(await marksOn(ui)).toBe('.........')
+  expect(server.sent.some(request => request.method === 'DELETE')).toBe(false)
+  await ui.unmount()
+})
+
+test('when the other gives their seat up, the bot takes their place at once', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  const chosen = async () =>
+    (await viewOf(ui)).settings.map(setting => setting.options.find(option => option.isChosen)?.id)
+  const leaves = (code: string) => {
+    const room = server.rooms.get(code)
+    if (room !== undefined) {
+      room.isOtherAway = true
+      room.isOtherGone = true
+    }
+  }
+
+  // An opponent met by chance. Their game ends, their Claude is done, and
+  // their board steps aside: they have left for good.
+  await $.session.state({ status: 'busy' })
+  await ui.pointer(PRESS)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  server.finish('PQRSTU', 0)
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBe('You win')
+  leaves('PQRSTU')
+  await clock.advance(1500)
+
+  // Nothing is waited for: the person is told, the seat is given up, and
+  // the board is the bot's, at once.
+  expect(toasts).toEqual(['Your opponent has left.'])
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await drawn(ui)).toBe('board')
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  expect(await marksOn(ui)).toBe('.........')
+
+  // The same with a friend, and in the middle of a game.
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  leaves('K7QF2M')
+  await clock.advance(1500)
+  expect(toasts.length).toBe(2)
+  expect(await chosen()).toEqual(['bot', 'medium'])
+
+  // With Claude done, the board was only waiting for the game to end: when
+  // the other leaves first, it steps aside, and no bot's board comes up.
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBe('board')
+  leaves('PQRSTU')
+  await clock.advance(1500)
+  expect(await drawn(ui)).toBeUndefined()
+  expect(toasts.length).toBe(3)
   await ui.unmount()
 })

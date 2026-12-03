@@ -95,9 +95,21 @@ impl Held {
         })
     }
 
+    /// Whether a seat other than `seat` was given up.
+    fn is_other_gone(&self, seat: usize) -> bool {
+        self.seats
+            .iter()
+            .enumerate()
+            .any(|(index, other)| index != seat && other.has_left)
+    }
+
     fn told(&self, code: &str, seat: usize, now: u64, limits: &Limits) -> Snapshot {
-        self.room
-            .snapshot(code, seat as Player, self.is_other_away(seat, now, limits))
+        self.room.snapshot(
+            code,
+            seat as Player,
+            self.is_other_away(seat, now, limits),
+            self.is_other_gone(seat),
+        )
     }
 
     /// Does `change` to the room, and notes the time where it changed it.
@@ -496,15 +508,14 @@ mod tests {
                 .is_other_away
         );
 
-        // A seat that says it leaves is away at once, and the room is kept
-        // for the one who stays.
+        // Quiet is not gone: nobody has said they were leaving.
+        let quiet = rooms.look(&code, &first, away + 3, &mut draw).unwrap();
+        assert!(!quiet.is_other_gone);
+        // A seat that says it leaves is away at once, and gone for good. The
+        // room is kept for the one who stays, who is told.
         rooms.leave(&code, &second).unwrap();
-        assert!(
-            rooms
-                .look(&code, &first, away + 4, &mut draw)
-                .unwrap()
-                .is_other_away
-        );
+        let told = rooms.look(&code, &first, away + 4, &mut draw).unwrap();
+        assert!(told.is_other_away && told.is_other_gone);
         // When the last seat leaves, the room goes.
         rooms.leave(&code, &first).unwrap();
         assert_eq!(rooms.count(), 0);

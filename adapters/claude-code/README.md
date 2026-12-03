@@ -35,6 +35,9 @@ Click it and the board opens in its place.
 A finished game starts the next one by itself, and the first move changes
 hands with every game.
 
+A game against someone is never cut short: when Claude is done, the board
+stays until that game is over.
+
 To play against a friend, type `/brb invite` and give them the code it
 answers; they type `/brb join` and the code. A game server keeps the room: the
 project's own, unless you put another address in the mod's `Game server`

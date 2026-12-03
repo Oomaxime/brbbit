@@ -75,6 +75,7 @@ adapters/claude-code   the Claude Code mod
   hooks/session.ts     stores what the engine answers, waits when it asks
   hooks/room.ts        the one file that reaches the network: a seat in a
                        room on the game server
+  hooks/shown.ts       puts the bot's board up, for the wiring and the room
   hooks/layout.ts      where everything stands in the drawing
   hooks/board.tsx      the board the mod draws itself
   hooks/buttons.tsx    the same board with Buttons, where it cannot
