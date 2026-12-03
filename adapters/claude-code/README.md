@@ -27,6 +27,8 @@ Click it and the board opens in its place.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
   plays, and `1` to `9` play a cell directly.
 - Click `easy`, `medium` or `hard` to change the bot's level.
+- Click `online` to play against someone else: whoever clicked it too. If
+  nobody is around, you are given back to the bot after half a minute.
 - `/brb` opens or closes the board by hand, even while Claude is working.
 - `/brb off` takes the button away, and `/brb on` brings it back.
 
@@ -45,8 +47,8 @@ score in Claude Code's own storage. It reads no file and runs no program. It
 is never handed what you ask Claude or what Claude answers: all it hears of
 your session is whether Claude is busy.
 
-Against the bot it sends nothing anywhere. To play against a friend it talks
-to one game server and sends it a room's code and your moves, with no name and
+Against the bot it sends nothing anywhere. To play against someone else it
+talks to one game server and sends it a room's code and your moves, with no name and
 no account. The server keeps the game in memory while you play, and sees your
 IP address, as any server does, without writing it down.
 

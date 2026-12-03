@@ -2,6 +2,8 @@
 //!
 //! ```text
 //! POST   /v1/rooms                 open a room            -> 201 { key, snapshot }
+//! POST   /v1/seats                 a seat across from     -> 201 { key, snapshot }
+//!                                  anyone who is waiting
 //! POST   /v1/rooms/{code}/seats    take a seat in it      -> 201 { key, snapshot }
 //! GET    /v1/rooms/{code}          where the room stands  -> 200 { snapshot }
 //! POST   /v1/rooms/{code}/moves    { action }: a move     -> 200 { snapshot }
@@ -193,6 +195,17 @@ async fn open(State(server): State<Arc<Server>>, body: Bytes) -> Response {
     opened.map_or_else(Refusal::into_response, entered)
 }
 
+async fn meet(State(server): State<Arc<Server>>, body: Bytes) -> Response {
+    let asked: Opening = match read(&body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
+    let now = server.now();
+    let met = server.rooms().meet(asked.game.as_deref(), now, &mut draw);
+
+    met.map_or_else(Refusal::into_response, entered)
+}
+
 async fn join(State(server): State<Arc<Server>>, Path(code): Path<String>) -> Response {
     let now = server.now();
     let joined = server.rooms().join(&code, now, &mut draw);
@@ -281,7 +294,9 @@ fn source_of(server: &Server, request: &Request) -> Option<Source> {
 async fn guard(State(server): State<Arc<Server>>, request: Request, next: Next) -> Response {
     // Railway asks after the server's health from inside, with no address.
     let is_free = request.uri().path() == "/health";
-    let is_opening = request.method() == Method::POST && request.uri().path() == "/v1/rooms";
+    // Asking for an opponent may open a room too.
+    let is_opening = request.method() == Method::POST
+        && matches!(request.uri().path(), "/v1/rooms" | "/v1/seats");
     let cost = if is_opening { COST_OF_A_ROOM } else { COST };
 
     if !is_free {
@@ -331,6 +346,7 @@ pub fn app(server: Arc<Server>) -> Router {
         .route("/", get(home))
         .route("/health", get(health))
         .route("/v1/rooms", post(open))
+        .route("/v1/seats", post(meet))
         .nest("/v1/rooms", rooms)
         .fallback(|| async { refuse(StatusCode::NOT_FOUND, "there is nothing here") })
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -439,6 +455,23 @@ mod tests {
         ask(&server, ANN, "DELETE", &seat, Some(&ann), "").await;
         let gone = ask(&server, ANN, "GET", &room, Some(&ann), "").await;
         assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn two_people_who_ask_for_an_opponent_are_seated_together() {
+        let server = server(Allowance::default());
+
+        let ann = ask(&server, ANN, "POST", "/v1/seats", None, "").await;
+        assert_eq!(ann.status, StatusCode::CREATED);
+        assert_eq!(ann.body["snapshot"]["isPublic"], true);
+        assert_eq!(ann.body["snapshot"]["isFull"], false);
+
+        let bob = ask(&server, BOB, "POST", "/v1/seats", None, "").await;
+        assert_eq!(bob.status, StatusCode::CREATED);
+        assert_eq!(bob.body["snapshot"]["room"], ann.body["snapshot"]["room"]);
+        assert_eq!(bob.body["snapshot"]["isFull"], true);
+        assert_ne!(bob.body["key"], ann.body["key"]);
+        assert_eq!(server.counts().0, 1);
     }
 
     #[tokio::test]

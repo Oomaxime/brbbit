@@ -1,7 +1,8 @@
 //! A game between people far apart.
 //!
-//! One person opens a room and gives its code to a friend, who joins it. A
-//! server keeps the room and is the referee: it holds the game's state, plays
+//! One person opens a room and gives its code to a friend, who joins it; or
+//! opens one for anyone, and the server seats the next person who asks for an
+//! opponent in it. A server keeps the room and is the referee: it holds the game's state, plays
 //! a move only for the seat whose turn it is, and opens the next game when one
 //! ends. That is [`Room`], and it is all a server knows of a game.
 //!
@@ -19,7 +20,7 @@ use serde_json::Value;
 
 use crate::game::{DynGame, Player, Setup, Status};
 use crate::games;
-use crate::session::{MatchView, Message, NEXT_PAUSE_MS};
+use crate::session::{modes, MatchView, Message, NEXT_PAUSE_MS};
 
 /// What a room's code is written with: no letter or digit that reads as
 /// another when the code is said aloud or copied by hand.
@@ -59,6 +60,9 @@ pub struct Room {
     first: Player,
     /// How many seats are taken. They are taken in order, from 0.
     taken: Player,
+    /// Whether the room was opened for anyone, and not for a friend with its
+    /// code.
+    is_public: bool,
     /// Goes up with every change a seat can see.
     revision: u32,
     /// When the game being played ended, in the server's milliseconds.
@@ -79,6 +83,10 @@ pub struct Snapshot {
     pub revision: u32,
     /// Whether every seat is taken. Nothing is played before.
     pub is_full: bool,
+    /// Whether the room was opened for anyone, and not for a friend with its
+    /// code.
+    #[serde(default)]
+    pub is_public: bool,
     /// Whether the server has stopped hearing from the other seat.
     pub is_other_away: bool,
 }
@@ -90,7 +98,8 @@ fn rules_of(id: &str) -> Result<&'static dyn DynGame, String> {
 impl Room {
     /// A room with its first game ready, and its first seat taken by whoever
     /// opened it. `game` names which game, else the first there is.
-    pub fn open(game: Option<&str>, seed: u64) -> Result<Room, String> {
+    /// `is_public` says whether it is opened for anyone.
+    pub fn open(game: Option<&str>, is_public: bool, seed: u64) -> Result<Room, String> {
         let rules = rules_of(game.unwrap_or(games::ALL[0].info().id))?;
         let info = rules.info();
         if info.players < 2 {
@@ -104,6 +113,7 @@ impl Room {
             state,
             first,
             taken: 1,
+            is_public,
             revision: 0,
             ended_at: None,
         })
@@ -128,6 +138,10 @@ impl Room {
 
     pub fn revision(&self) -> u32 {
         self.revision
+    }
+
+    pub fn is_public(&self) -> bool {
+        self.is_public
     }
 
     /// A seat's move: `action` is the one its view put on the cell pressed.
@@ -186,6 +200,7 @@ impl Room {
             seat,
             revision: self.revision,
             is_full: self.is_full().unwrap_or(false),
+            is_public: self.is_public,
             is_other_away,
         }
     }
@@ -230,6 +245,9 @@ pub fn watch(snapshot: &Snapshot) -> Result<MatchView, String> {
         is_strong: true,
     };
     let message = match view.status {
+        _ if !snapshot.is_full && snapshot.is_public => {
+            Some(quiet("Looking for an opponent".into()))
+        }
         // The person who opened the room reads its code off the board.
         _ if !snapshot.is_full => Some(quiet(format!("Waiting for a friend · {}", snapshot.room))),
         Status::Won { winner } if winner == snapshot.seat => Some(strong("You win")),
@@ -243,8 +261,8 @@ pub fn watch(snapshot: &Snapshot) -> Result<MatchView, String> {
 
     Ok(MatchView {
         board,
-        // Nothing to set: no bot, so no level.
-        settings: Vec::new(),
+        // No bot, so no level. The modes are the way back to it.
+        settings: vec![modes(None, true)],
         message,
         is_over: !matches!(view.status, Status::Playing { .. }),
     })
@@ -264,7 +282,7 @@ mod tests {
 
     /// A room both seats have taken.
     fn full() -> Room {
-        let mut room = Room::open(None, 1).unwrap();
+        let mut room = Room::open(None, false, 1).unwrap();
         room.join().unwrap();
         room
     }
@@ -325,7 +343,7 @@ mod tests {
 
     #[test]
     fn nothing_is_played_until_the_room_is_full() {
-        let mut room = Room::open(None, 1).unwrap();
+        let mut room = Room::open(None, false, 1).unwrap();
         assert!(!room.is_full().unwrap());
         assert!(room.press(0, cell(4), 0).is_err());
 
@@ -373,7 +391,15 @@ mod tests {
         let mine = seen(&room, 1);
         assert_eq!(pressable(&mine), 8);
         assert_eq!(text(&mine), None);
-        assert!(mine.settings.is_empty());
+        // No level against a person. The modes say this one is online, and
+        // offer the way back to the bot.
+        assert_eq!(mine.settings.len(), 1);
+        let words: Vec<_> = mine.settings[0]
+            .options
+            .iter()
+            .map(|option| (option.word, option.is_chosen))
+            .collect();
+        assert_eq!(words, [("bot", false), ("online", true)]);
         // Seat 0 waits: nothing to press, nothing under the pointer.
         let theirs = seen(&room, 0);
         assert_eq!(pressable(&theirs), 0);
@@ -455,8 +481,25 @@ mod tests {
     }
 
     #[test]
+    fn a_room_opened_for_anyone_shows_no_code() {
+        let mut room = Room::open(None, true, 1).unwrap();
+        assert!(room.is_public());
+        let waiting = seen(&room, 0);
+        assert_eq!(text(&waiting), Some("Looking for an opponent"));
+        assert_eq!(pressable(&waiting), 0);
+
+        // Once someone is seated it is played as any other room.
+        room.join().unwrap();
+        assert_eq!(pressable(&seen(&room, 0)), 9);
+        // What an older server says, with no word on it, is a friend's room.
+        let mut wire = serde_json::to_value(room.snapshot(CODE, 0, false)).unwrap();
+        wire.as_object_mut().unwrap().remove("isPublic");
+        assert!(!serde_json::from_value::<Snapshot>(wire).unwrap().is_public);
+    }
+
+    #[test]
     fn a_game_for_one_has_no_room() {
-        assert!(Room::open(Some("chess"), 1).is_err());
-        assert!(Room::open(Some("tictactoe"), 1).is_ok());
+        assert!(Room::open(Some("chess"), false, 1).is_err());
+        assert!(Room::open(Some("tictactoe"), false, 1).is_ok());
     }
 }

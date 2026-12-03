@@ -285,10 +285,11 @@ test('a finished game gives way to the next by itself', async ($, on) => {
   const word = async (text: string) =>
     (await ui.find({ in: 'board', type: 'Text', text: new RegExp(`^${text}$`) }))?.props
 
-  // The only words beside the board are the levels: there is one mode, the
-  // bot, and so none to choose.
+  // Beside the board: the bot or someone online, and the bot's level. Two
+  // people at one keyboard is not offered.
+  expect((await word('bot'))?.bold).toBe(true)
+  expect((await word('online'))?.bold).toBeFalsy()
   expect((await word('medium'))?.bold).toBe(true)
-  expect(await word('bot')).toBeUndefined()
   expect(await word('2 players')).toBeUndefined()
 
   await playOut(ui, clock)
@@ -537,7 +538,7 @@ test('where the mod cannot draw the board itself, the cells and words are button
     expect(await ui.find({ key: 'cell-0' })).toBeDefined()
     expect((await ui.find({ key: 'level-medium' }))?.props.label).toBe('medium, selected')
     // No digit or letter typed by mistake plays a cell or changes a setting.
-    for (const key of ['cell-0', 'level-easy', 'level-hard']) {
+    for (const key of ['cell-0', 'level-easy', 'level-hard', 'mode-bot', 'mode-online']) {
       expect((await ui.find({ key }))?.props.hotkey).toBeUndefined()
     }
     await ui.unmount()
@@ -703,6 +704,8 @@ type Kept = {
   keys: string[]
   revision: number
   isOtherAway: boolean
+  /** Opened for anyone, by someone who asked for an opponent. */
+  isPublic?: boolean
 }
 
 /**
@@ -726,6 +729,7 @@ const gameServer = (on: On) => {
       seat,
       revision: room.revision,
       isFull: room.keys.length === 2,
+      isPublic: room.isPublic === true,
       isOtherAway: room.isOtherAway,
       state: { marks: room.marks, toMove: room.toMove, winner: room.winner },
     }
@@ -752,6 +756,22 @@ const gameServer = (on: On) => {
     }
     if (instead.status !== null) {
       return answer(instead.status, { error: 'not now' })
+    }
+    if (method === 'POST' && e.url === `${SERVER}/v1/seats`) {
+      // Nobody is ever waiting here: whoever asks waits, until a test seats
+      // someone across from them.
+      const opened: Kept = {
+        marks: [[], []],
+        toMove: 0,
+        winner: null,
+        keys: [KEYS[0]],
+        revision: 0,
+        isOtherAway: false,
+        isPublic: true,
+      }
+      rooms.set('PQRSTU', opened)
+
+      return answer(201, { key: KEYS[0], snapshot: told('PQRSTU', opened, 0) })
     }
     if (!e.url.startsWith(`${SERVER}/v1/rooms`)) {
       return answer(404, { error: 'there is nothing here' })
@@ -859,8 +879,9 @@ test('invite opens a room, and each move reaches the other side', WITH_SERVER, a
   expect(await drawn(ui)).toBe('board')
   expect(await noteOn(ui)).toBe('Waiting for a friend · K7QF2M')
   expect(await pressable(ui)).toBe(0)
-  // Nothing to set against a friend: no level.
-  expect((await viewOf(ui)).settings).toEqual([])
+  // No level against a friend. The modes say the game is online.
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode'])
+  expect((await viewOf(ui)).settings[0]?.options.find(option => option.isChosen)?.id).toBe('online')
   // Opening a room sent no key, having none, and nothing but the request.
   expect(server.sent).toEqual([
     { method: 'POST', url: `${SERVER}/v1/rooms`, key: null, body: null },
@@ -964,6 +985,10 @@ test('with no server set, nothing reaches the network', { options: { server: '' 
   expect(await brb($, 'join K7QF2M')).toBe(
     "Playing with a friend needs a game server, and none is set in BRBbit's options.",
   )
+  // And the board does not offer what it cannot do: no modes, the level alone.
+  await $.command.run(BRB)
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['level'])
+  await $.command.run(BRB)
   // A whole game against the bot, and a long wait: not one request.
   await $.command.run(BRB)
   await playOut(ui, clock)
@@ -1094,5 +1119,81 @@ test('a reload keeps the seat and goes on asking about its room', WITH_SERVER, a
   const before = server.sent.length
   await clock.advance(15_000)
   expect(server.sent.length - before).toBe(10)
+  await ui.unmount()
+})
+
+test('a click on online finds an opponent, or gives up after half a minute', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+  const chosen = async () =>
+    (await viewOf(ui)).settings.map(setting => setting.options.find(option => option.isChosen)?.id)
+
+  // Against the bot, with the way online beside it. Nothing has been sent.
+  await $.command.run(BRB)
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  expect(server.sent).toEqual([])
+
+  // One click asks the server for anyone at all. Nobody is there yet.
+  await click('set:mode:online')
+  expect(server.sent).toEqual([{ method: 'POST', url: `${SERVER}/v1/seats`, key: null, body: null }])
+  expect(await chosen()).toEqual(['online'])
+  expect(await noteOn(ui)).toBe('Looking for an opponent')
+  expect(await pressable(ui)).toBe(0)
+
+  // Half a minute on, still nobody: the seat is given up, the person is
+  // told, and the board is the bot's again.
+  await clock.advance(29_000)
+  expect(await noteOn(ui)).toBe('Looking for an opponent')
+  await clock.advance(1500)
+  expect(toasts).toEqual(['Nobody is around right now.'])
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await drawn(ui)).toBe('board')
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  const asked = server.sent.length
+  await clock.advance(60_000)
+  expect(server.sent.length).toBe(asked)
+
+  // Again, and this time someone comes: the game starts, and the wait is
+  // forgotten however long it then lasts.
+  await click('set:mode:online')
+  await clock.advance(6000)
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBeNull()
+  expect(await pressable(ui)).toBe(9)
+  await clock.advance(120_000)
+  expect(await pressable(ui)).toBe(9)
+  expect(toasts.length).toBe(1)
+
+  // A click on `online` while online asks for nothing more.
+  const before = server.sent.filter(request => request.method === 'POST').length
+  await click('set:mode:online')
+  expect(server.sent.filter(request => request.method === 'POST').length).toBe(before)
+
+  // `bot` gives the seat up and brings the bot's board back.
+  await click('set:mode:bot')
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await drawn(ui)).toBe('board')
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  await ui.unmount()
+})
+
+test('a server that does not answer the click is said so, and the bot stays', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.command.run(BRB)
+
+  server.instead.status = 0
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  expect(toasts).toEqual(['The game server did not answer. Try again in a moment.'])
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level'])
   await ui.unmount()
 })

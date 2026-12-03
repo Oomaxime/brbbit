@@ -9,8 +9,8 @@ place for the next turn.
 
 ```
     ╷   ╷
-  X │ · │ O      easy · medium · hard
-╶───┼───┼───╴
+  X │ · │ O      bot · online
+╶───┼───┼───╴    easy · medium · hard
   · │ O │ ·
 ╶───┼───┼───╴
   X │ X │ ·
@@ -57,6 +57,9 @@ left it.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
   plays, and `1` to `9` play a cell directly. Esc returns to the prompt.
 - Click `easy`, `medium` or `hard` to change the bot's level.
+- Click `online` to play against someone else: whoever clicked it too. If
+  nobody is around, you are given back to the bot after half a minute. `bot`
+  brings you back at any time.
 - `/brb` opens or closes the board by hand, even while Claude is working.
   `/brbbit` does the same.
 - `/brb off` takes the button away, and `/brb on` brings it back.
@@ -71,8 +74,9 @@ hands with every game.
 - You play in turn, and the first move changes hands with every game. `/brb`
   closes the board and leaves the room.
 
-A game server keeps the room and checks every move. BRBbit comes set to the
-project's own, and asks it nothing until you type one of those two commands.
+Online or with a friend, a game server keeps the room and checks every move.
+BRBbit comes set to the project's own, and asks it nothing until you click
+`online` or type one of those two commands.
 To play against the bot only, empty the `Game server` option in `/config`:
 BRBbit then cannot reach the network. To play on a server of your own, put its
 address there ([how to run one](crates/brbbit-server/README.md)).
@@ -93,8 +97,8 @@ score in Claude Code's own storage. It reads no file and runs no program. It
 is never handed what you ask Claude or what Claude answers: all it hears of
 your session is whether Claude is busy.
 
-Against the bot it sends nothing anywhere. To play against a friend it talks
-to one game server and sends it a room's code and your moves, with no name and
+Against the bot it sends nothing anywhere. To play against someone else it
+talks to one game server and sends it a room's code and your moves, with no name and
 no account. The server keeps the game in memory while you play, and sees your
 IP address, as any server does, without writing it down.
 
@@ -108,7 +112,6 @@ BRBbit is an early prototype: one game, in Claude Code. Next:
 
 - More games.
 - Other coding agents, such as Pi and OpenCode.
-- Finding an opponent by itself, with no code to pass on.
 
 ---
 

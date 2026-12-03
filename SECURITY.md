@@ -40,17 +40,18 @@ vouched for what you are running.
 ## What goes over the network
 
 Against the bot, nothing. BRBbit sends nothing anywhere until you ask to play
-against a friend. Empty the `Game server` option, in `/config`, and it cannot
+against someone else. Empty the `Game server` option, in `/config`, and it cannot
 reach the network at all.
 
-When you type `/brb invite` or `/brb join`, the mod talks to the game server
+When you click `online`, or type `/brb invite` or `/brb join`, the mod talks
+to the game server
 named in that option, and to nothing else. It comes set to the project's own. One file does it,
 [`hooks/room.ts`](adapters/claude-code/hooks/room.ts), and it sends three
 things: the room's code, the key of your seat (a random number the server gave
 you when you sat down) and your moves. No name, no account, nothing about your
 machine or your files, and nothing of your session: the mod has no
 conversation to send. It goes on asking the server where the room stands, every
-second or two, until you close the board with `/brb`.
+second or two, until you go back to the bot or close the board.
 
 What the server answers is never drawn as it came. Your own copy of the engine
 reads it, refuses anything the rules of the game could not have produced, and
@@ -79,8 +80,9 @@ and anyone can run their own. It keeps as little as it can:
   server usually keeps request logs of their own, addresses included. The
   project's own server is hosted at [Railway](https://railway.com), whose
   logs and privacy policy are Railway's.
-- **The other player never learns your address.** Each of you talks to the
-  server, and not to the other.
+- **The other player never learns your address,** nor anything else about
+  you: a stranger met by clicking `online` sees your moves and no more. Each
+  of you talks to the server, and not to the other. There is no chat.
 
 Whoever runs a server pays for what it does, so everything in it has a
 ceiling: how many rooms it holds, how long a quiet one is kept, how large a

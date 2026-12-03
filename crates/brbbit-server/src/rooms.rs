@@ -26,6 +26,10 @@ pub struct Limits {
     /// How long a room is kept with nothing happening in it, however often
     /// it is asked about: a board left open and forgotten goes on asking.
     pub quiet_ms: u64,
+    /// How lately someone waiting for an opponent must have been heard from
+    /// to be given one. A board asks every second or two: past this, whoever
+    /// was waiting has closed theirs.
+    pub fresh_ms: u64,
 }
 
 impl Default for Limits {
@@ -35,6 +39,7 @@ impl Default for Limits {
             idle_ms: 10 * 60 * 1000,
             away_ms: 15 * 1000,
             quiet_ms: 30 * 60 * 1000,
+            fresh_ms: 6 * 1000,
         }
     }
 }
@@ -128,6 +133,9 @@ fn new_key(draw: &mut dyn FnMut() -> u64) -> String {
 #[derive(Default)]
 pub struct Rooms {
     held: HashMap<String, Held>,
+    /// The room of whoever is waiting for anyone to play against, if someone
+    /// is. One is enough: the next person to ask is seated in it.
+    waiting: Option<String>,
     limits: Limits,
 }
 
@@ -135,6 +143,7 @@ impl Rooms {
     pub fn new(limits: Limits) -> Rooms {
         Rooms {
             held: HashMap::new(),
+            waiting: None,
             limits,
         }
     }
@@ -143,17 +152,61 @@ impl Rooms {
         self.held.len()
     }
 
-    /// Opens a room and seats whoever asked in it.
+    /// Opens a room for a friend to join with its code, and seats whoever
+    /// asked in it.
     pub fn open(
         &mut self,
         game: Option<&str>,
         now: u64,
         draw: &mut dyn FnMut() -> u64,
     ) -> Result<Entered, Refusal> {
+        self.open_as(game, false, now, draw)
+    }
+
+    /// Seats whoever asked across from someone, whoever that is: in the room
+    /// of a person who is waiting, if one is, else in a new room where they
+    /// wait in turn.
+    ///
+    /// There is one game, and so one person waiting at most. With more games
+    /// there will be one a game.
+    pub fn meet(
+        &mut self,
+        game: Option<&str>,
+        now: u64,
+        draw: &mut dyn FnMut() -> u64,
+    ) -> Result<Entered, Refusal> {
+        let limits = self.limits;
+        if let Some(code) = self.waiting.take() {
+            // Still there: the room is held, has a seat free, and the one in
+            // it has just been heard from.
+            let is_there = self.held.get(&code).is_some_and(|held| {
+                !held.room.is_full().unwrap_or(true)
+                    && held.seats.iter().all(|seat| {
+                        !seat.has_left && now.saturating_sub(seat.heard) <= limits.fresh_ms
+                    })
+            });
+            if is_there {
+                return self.join(&code, now, draw);
+            }
+        }
+
+        let entered = self.open_as(game, true, now, draw)?;
+        self.waiting = Some(entered.snapshot.room.clone());
+
+        Ok(entered)
+    }
+
+    fn open_as(
+        &mut self,
+        game: Option<&str>,
+        is_public: bool,
+        now: u64,
+        draw: &mut dyn FnMut() -> u64,
+    ) -> Result<Entered, Refusal> {
         if self.held.len() >= self.limits.rooms {
             return Err(Refusal::Full);
         }
-        let room = Room::open(game, draw()).map_err(Refusal::Refused)?;
+        let room = Room::open(game, is_public, draw()).map_err(Refusal::Refused)?;
         // A code already taken is drawn again. With far fewer rooms than
         // codes that is rare, and a source that keeps drawing the same one is
         // not waited on for ever.
@@ -459,6 +512,66 @@ mod tests {
         );
         // There is room again.
         assert!(rooms.open(None, later, &mut draw).is_ok());
+    }
+
+    #[test]
+    fn whoever_asks_for_an_opponent_is_seated_across_from_whoever_was_waiting() {
+        let mut draw = counter();
+        let mut rooms = Rooms::default();
+
+        // Nobody is waiting: the first waits, in a room of their own.
+        let first = rooms.meet(None, 0, &mut draw).unwrap();
+        assert_eq!((first.snapshot.seat, first.snapshot.is_full), (0, false));
+        assert!(first.snapshot.is_public);
+        // The second is seated across from them, and they play.
+        let second = rooms.meet(None, 1000, &mut draw).unwrap();
+        assert_eq!(second.snapshot.room, first.snapshot.room);
+        assert_eq!((second.snapshot.seat, second.snapshot.is_full), (1, true));
+        assert_eq!(rooms.count(), 1);
+        rooms
+            .press(&first.snapshot.room, &first.key, cell(4), 1000, &mut draw)
+            .unwrap();
+
+        // The third finds nobody waiting, and waits in turn.
+        let third = rooms.meet(None, 2000, &mut draw).unwrap();
+        assert_ne!(third.snapshot.room, first.snapshot.room);
+        assert!(!third.snapshot.is_full);
+        assert_eq!(rooms.count(), 2);
+
+        // A room opened for a friend is not one to be seated in by chance.
+        let mut rooms = Rooms::default();
+        let friends = rooms.open(None, 0, &mut draw).unwrap();
+        assert!(!friends.snapshot.is_public);
+        let stranger = rooms.meet(None, 0, &mut draw).unwrap();
+        assert_ne!(stranger.snapshot.room, friends.snapshot.room);
+    }
+
+    #[test]
+    fn nobody_is_seated_across_from_someone_who_has_gone() {
+        let mut draw = counter();
+        let limits = Limits::default();
+
+        // Whoever was waiting has stopped asking: their board is closed.
+        let mut rooms = Rooms::new(limits);
+        let gone = rooms.meet(None, 0, &mut draw).unwrap();
+        let later = limits.fresh_ms + 1;
+        let next = rooms.meet(None, later, &mut draw).unwrap();
+        assert_ne!(next.snapshot.room, gone.snapshot.room);
+        assert!(!next.snapshot.is_full);
+        // The one now waiting is still asking, and is given the next person.
+        rooms
+            .look(&next.snapshot.room, &next.key, later + 1000, &mut draw)
+            .unwrap();
+        let met = rooms.meet(None, later + 2000, &mut draw).unwrap();
+        assert_eq!(met.snapshot.room, next.snapshot.room);
+
+        // Whoever was waiting gave up and said so: the room went with them.
+        let mut rooms = Rooms::new(limits);
+        let left = rooms.meet(None, 0, &mut draw).unwrap();
+        rooms.leave(&left.snapshot.room, &left.key).unwrap();
+        let alone = rooms.meet(None, 100, &mut draw).unwrap();
+        assert_ne!(alone.snapshot.room, left.snapshot.room);
+        assert!(!alone.snapshot.is_full);
     }
 
     #[test]

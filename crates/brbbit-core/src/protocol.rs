@@ -85,8 +85,13 @@ pub fn handle(request: &str) -> String {
 }
 
 fn answer(request: &str) -> Result<Value, String> {
-    let request: Request =
-        serde_json::from_str(request).map_err(|error| format!("unreadable request: {error}"))?;
+    let unreadable = |error: serde_json::Error| format!("unreadable request: {error}");
+    let asked: Value = serde_json::from_str(request).map_err(unreadable)?;
+    // Beside any request, a host says whether it can reach a game server.
+    // One that cannot, or does not say, is not offered a game against
+    // someone far away.
+    let can_go_online = asked.get("online").and_then(Value::as_bool) == Some(true);
+    let request: Request = serde_json::from_value(asked).map_err(unreadable)?;
 
     let step = match request {
         Request::Games => {
@@ -126,10 +131,13 @@ fn answer(request: &str) -> Result<Value, String> {
         } => session::choose(current, &setting, &option, Profile::read(profile), seed),
     }?;
 
-    told(step)
+    told(step, can_go_online)
 }
 
-fn told(step: Step) -> Result<Value, String> {
+fn told(mut step: Step, can_go_online: bool) -> Result<Value, String> {
+    if !can_go_online {
+        session::offline(&mut step.view);
+    }
     let mut reply = serde_json::to_value(step).map_err(|error| error.to_string())?;
     reply["ok"] = Value::Bool(true);
     Ok(reply)
@@ -218,7 +226,9 @@ mod tests {
             reply["view"]["board"]["cells"][0]["action"],
             json!({ "cell": 0 })
         );
-        assert_eq!(reply["view"]["settings"], json!([]));
+        // The modes say the game is online, and offer the way back.
+        assert_eq!(reply["view"]["settings"][0]["id"], "mode");
+        assert_eq!(reply["view"]["settings"][0]["options"][1]["isChosen"], true);
 
         // What no game leads to is refused, and nothing panics.
         let mut wrong = said.clone();
@@ -228,6 +238,48 @@ mod tests {
             false
         );
         assert_eq!(ask(json!({ "op": "watch", "snapshot": {} }))["ok"], false);
+    }
+
+    #[test]
+    fn a_host_is_offered_a_game_online_only_where_it_says_it_can_go() {
+        let ids = |reply: &Value| -> Vec<String> {
+            reply["view"]["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|setting| setting["id"].as_str().unwrap().to_owned())
+                .collect()
+        };
+
+        // Said nothing, or said no: one mode, and so none shown.
+        assert_eq!(ids(&ask(json!({ "op": "open" }))), ["level"]);
+        assert_eq!(
+            ids(&ask(json!({ "op": "open", "online": false }))),
+            ["level"]
+        );
+        assert_eq!(
+            ids(&ask(json!({ "op": "open", "online": "yes" }))),
+            ["level"]
+        );
+
+        // Said yes: the choice is on the board, and stays on it move after move.
+        let opened = ask(json!({ "op": "open", "online": true }));
+        assert_eq!(ids(&opened), ["mode", "level"]);
+        assert_eq!(
+            opened["view"]["settings"][0]["options"][1],
+            json!({ "id": "online", "word": "online", "isChosen": false })
+        );
+        let action = opened["view"]["board"]["cells"][4]["action"].clone();
+        let pressed = ask(json!({
+            "op": "press", "match": opened["match"], "action": action, "online": true,
+        }));
+        assert_eq!(ids(&pressed), ["mode", "level"]);
+        // Choosing it is not asked of the engine: the host goes and finds a room.
+        let chosen = ask(json!({
+            "op": "choose", "match": pressed["match"], "setting": "mode", "option": "online",
+            "online": true,
+        }));
+        assert_eq!(chosen["ok"], false);
     }
 
     #[test]

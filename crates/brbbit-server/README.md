@@ -36,6 +36,8 @@ machine.
 
 ```
 POST   /v1/rooms                 open a room            -> 201 { key, snapshot }
+POST   /v1/seats                 a seat across from     -> 201 { key, snapshot }
+                                 anyone who is waiting
 POST   /v1/rooms/{code}/seats    take a seat in it      -> 201 { key, snapshot }
 GET    /v1/rooms/{code}          where the room stands  -> 200 { snapshot }
 POST   /v1/rooms/{code}/moves    { action }: a move     -> 200 { snapshot }
@@ -45,6 +47,11 @@ GET    /health                                          -> 200
 
 The last three of the room's routes take the seat's key, as
 `Authorization: Bearer <key>`. A refusal answers `{ "error": "..." }`.
+
+`/v1/seats` is how two strangers meet. Whoever asks first is given a room of
+their own and waits in it; whoever asks next is seated across from them,
+provided they were heard from in the last few seconds. Neither learns
+anything of the other but their moves.
 
 ## What it keeps, and its limits
 
@@ -64,7 +71,7 @@ constants at the top of `src/http.rs`):
   about.
 - A request is at most 2 KB and is given 10 seconds.
 - One address may make 40 requests at once and 4 a second after that. Opening
-  a room counts for ten.
+  a room, or asking for an opponent, counts for ten.
 
 The repository's [SECURITY.md](../../SECURITY.md) says what the mod sends
 here and how to report a problem.

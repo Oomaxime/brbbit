@@ -43,6 +43,8 @@ const seat = atom({ plugin: 'brbbit', key: 'room' } as const, null, { shape: 'ro
 const LOOK_EVERY_MS = 1500
 /** How far that stretches while the server does not answer, or says to slow down. */
 const LOOK_AT_MOST_MS = 12_000
+/** How long an opponent is waited for before the person is given back to the bot. */
+const SEEK_FOR_MS = 30_000
 /** How long the server is given to answer. */
 const PATIENCE_MS = 8000
 /** No answer about a room is longer than a few hundred bytes. */
@@ -54,6 +56,9 @@ const KEY = /^[0-9a-f]{32}$/
 // Which watch is the live one. A module variable: a reload starts it over,
 // and `watchRoom` starts a new watch, which the old one's waits then find.
 let watch = 0
+// How long the room held has been waiting for an opponent, of all the looks
+// that found it so.
+let sought = 0
 
 /** A room's code as a person may have typed it, or null where it is not one. */
 export function codeFrom(typed: string) {
@@ -200,6 +205,17 @@ export async function openRoom($: EngineInterface, server: string): Promise<Outc
   return status === 201 ? sit($, server, answer) : refusalOf(status)
 }
 
+/**
+ * Seats this session across from anyone: whoever is waiting for an opponent,
+ * or nobody yet. The wait is not for ever (`SEEK_FOR_MS`).
+ */
+export async function meetOpponent($: EngineInterface, server: string): Promise<Outcome> {
+  await leaveRoom($)
+  const { status, answer } = await send($, server, 'POST', '/v1/seats', null, null)
+
+  return status === 201 ? sit($, server, answer) : refusalOf(status)
+}
+
 /** Seats this session in the room of this code. */
 export async function joinRoom($: EngineInterface, server: string, code: string): Promise<Outcome> {
   await leaveRoom($)
@@ -253,6 +269,7 @@ export async function leaveRoom($: EngineInterface) {
  */
 export function watchRoom($: EngineInterface) {
   watch += 1
+  sought = 0
   lookLater($, watch, LOOK_EVERY_MS)
 }
 
@@ -285,7 +302,19 @@ async function look($: EngineInterface, mine: number, waited: number) {
     return
   }
   if (status === 200) {
-    await take($, held, fieldOf(answer, 'snapshot'), false)
+    const said = fieldOf(answer, 'snapshot')
+    await take($, held, said, false)
+
+    // A room opened for anyone, and nobody in it yet: there may be nobody
+    // around. After a while the seat is given up, and the person told.
+    const isSeeking = fieldOf(said, 'isPublic') === true && fieldOf(said, 'isFull') === false
+    sought = isSeeking ? sought + waited : 0
+    if (sought >= SEEK_FOR_MS) {
+      await leaveRoom($)
+      $.ui.toast('Nobody is around right now.')
+
+      return
+    }
     lookLater($, mine, LOOK_EVERY_MS)
 
     return

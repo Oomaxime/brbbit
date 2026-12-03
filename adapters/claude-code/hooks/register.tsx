@@ -22,10 +22,12 @@
 // beside the prompt takes clicks alone, and the status line under it takes
 // nothing.
 //
-// A game against a friend is played in a room that a server keeps
-// (`./room.ts`). `/brb invite` opens one and says its code, `/brb join` and
-// the code takes the other seat. Such a board is not for a turn: it stays
-// until `/brb` closes it, which gives the seat up.
+// A game against someone else is played in a room that a server keeps
+// (`./room.ts`). The word `online` beside the board finds an opponent, anyone
+// who pressed it too; `/brb invite` opens a room and says its code, and
+// `/brb join` with the code takes the other seat. Such a board is not for a
+// turn: it stays until `bot` is pressed or `/brb` closes it, and either gives
+// the seat up.
 //
 // The mod is never handed a prompt, an answer or a tool call. To know that
 // Claude is working it hears `session.state`, which says busy, waiting or
@@ -52,6 +54,7 @@ import {
   codeFrom,
   joinRoom,
   leaveRoom,
+  meetOpponent,
   openRoom,
   pressInRoom,
   roomIn,
@@ -67,6 +70,7 @@ import {
   openGame,
   pressCell,
   rearm,
+  setOnline,
 } from './session'
 
 // The board shows for either of two reasons: it was opened to stay, or it was
@@ -235,6 +239,20 @@ const act = async ($: EngineInterface, id: string) => {
     } else {
       await pressCell($, Number(first))
     }
+  } else if (id === 'set:mode:online') {
+    // Not the engine's to arrange: the mod finds a room, and the engine
+    // draws what the server says of it.
+    if (server !== null && (await roomIn($)) === null) {
+      const outcome = await meetOpponent($, server)
+      if (!outcome.ok) {
+        $.ui.toast(sayOf(outcome, null))
+      }
+    }
+  } else if (id === 'set:mode:bot' && (await roomIn($)) !== null) {
+    // Back to the bot: the seat is given up, and the board stays.
+    await leaveRoom($)
+    await readyGame($)
+    await update($, isOpenedByHand, () => true)
   } else if (kind === 'set' && first !== undefined && second !== undefined) {
     await chooseOption($, first, second)
   }
@@ -242,6 +260,7 @@ const act = async ($: EngineInterface, id: string) => {
 
 export const register: Register = (on, options) => {
   server = serverFrom(options.server)
+  setOnline(server !== null)
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
