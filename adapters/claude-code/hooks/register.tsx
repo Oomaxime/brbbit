@@ -139,6 +139,10 @@ const sayOf = (outcome: Outcome, code: string | null) => {
     return `Room ${code ?? ''} is full.`
   }
 
+  if (outcome.why === 'already') {
+    return 'A seat is already being taken. One moment.'
+  }
+
   return outcome.why === 'busy'
     ? 'The game server is busy. Try again in a moment.'
     : 'The game server did not answer. Try again in a moment.'
@@ -244,7 +248,8 @@ const act = async ($: EngineInterface, id: string) => {
     // draws what the server says of it.
     if (server !== null && (await roomIn($)) === null) {
       const outcome = await meetOpponent($, server)
-      if (!outcome.ok) {
+      // A click that came while a seat was being taken is dropped in silence.
+      if (!outcome.ok && outcome.why !== 'already') {
         $.ui.toast(sayOf(outcome, null))
       }
     }
@@ -299,6 +304,19 @@ export const register: Register = (on, options) => {
 
     if (typeof pressed === 'string') {
       await act($, pressed)
+    }
+
+    return next(e)
+  })
+
+  // Where the board is drawn with Buttons, a press arrives here: the key of
+  // the Button says what was pressed (`cell-4`, `level-hard`, `mode-online`).
+  on('ui.press', async ($, e, next) => {
+    const [kind, ...rest] = e.element.split('-')
+    const what = rest.join('-')
+
+    if (e.plugin === 'brbbit' && e.component === 'AbovePrompt' && what !== '') {
+      await act($, kind === 'cell' ? `cell:${what}` : `set:${kind}:${what}`)
     }
 
     return next(e)

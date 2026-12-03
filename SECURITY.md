@@ -46,9 +46,11 @@ reach the network at all.
 When you click `online`, or type `/brb invite` or `/brb join`, the mod talks
 to the game server
 named in that option, and to nothing else. It comes set to the project's own. One file does it,
-[`hooks/room.ts`](adapters/claude-code/hooks/room.ts), and it sends three
+[`hooks/room.ts`](adapters/claude-code/hooks/room.ts), and it sends four
 things: the room's code, the key of your seat (a random number the server gave
-you when you sat down) and your moves. No name, no account, nothing about your
+you when you sat down), your moves, and with each request for a seat a ticket,
+which is a random number of the mod's own making that lets the server give one
+seat to a request that reaches it twice. No name, no account, nothing about your
 machine or your files, and nothing of your session: the mod has no
 conversation to send. It goes on asking the server where the room stands, every
 second or two, until you go back to the bot or close the board.

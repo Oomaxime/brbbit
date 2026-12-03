@@ -10,8 +10,14 @@
 import type { EngineInterface, RenderInput } from 'claude-code'
 
 import type { MatchView } from './protocol'
-import { chooseOption, pressCell } from './session'
 import { toneOf } from './theme'
+
+// A press on one of these Buttons is heard by the hooks module, as `ui.press`
+// (`register.tsx`), which does for it what it does for a press on the mod's
+// own drawing: one place decides what a press means, on every surface. So
+// the Buttons themselves have nothing to do, and their keys say what they
+// are: `cell-4`, `level-hard`, `mode-online`.
+const heard = () => undefined
 
 /** Under this many columns the settings go below the board instead of beside it. */
 const WIDE = 36
@@ -39,7 +45,7 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
             plain
             dimColor
             autoFocus={index === first ? true : undefined}
-            onPress={() => pressCell($, index)}
+            onPress={heard}
           >
             {' · '}
           </Button>
@@ -85,7 +91,7 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
                 key={`${setting.id}-${option.id}`}
                 label={option.isChosen ? `${option.word}, selected` : option.word}
                 plain
-                onPress={() => chooseOption($, setting.id, option.id)}
+                onPress={heard}
               >
                 <Text bold={option.isChosen} dimColor={!option.isChosen}>
                   {option.word}

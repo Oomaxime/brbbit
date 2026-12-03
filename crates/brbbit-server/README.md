@@ -48,6 +48,12 @@ GET    /health                                          -> 200
 The last three of the room's routes take the seat's key, as
 `Authorization: Bearer <key>`. A refusal answers `{ "error": "..." }`.
 
+A request for a seat (the first three routes) may carry `{ "ticket": "..." }`,
+16 to 64 letters, digits, `-` or `_` of the asker's own making. A request can
+reach a server more than once, sent again by whatever carries it; with a
+ticket it is given the one seat however often it arrives, and without one
+each arrival is a seat.
+
 `/v1/seats` is how two strangers meet. Whoever asks first is given a room of
 their own and waits in it; whoever asks next is seated across from them,
 provided they were heard from in the last few seconds. Neither learns
