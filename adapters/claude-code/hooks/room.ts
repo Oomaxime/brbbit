@@ -2,8 +2,8 @@
 //
 // A server keeps the room and is the referee (crates/brbbit-server). This is
 // the one file of the mod that reaches the network, and all it ever sends is
-// a room's code, the seat's key and a move. Nothing of the session goes with
-// them: the mod is never handed the conversation, so it has none to send.
+// a room's code, the seat's key, a move, and a random ticket with each
+// request for a seat. Nothing of the session goes with them: the mod is never handed the conversation, so it has none to send.
 //
 // What the server answers is not drawn. It is handed to the engine, which
 // refuses what the rules could not have produced and writes the view itself
@@ -35,7 +35,8 @@ export type Seat = {
 /** How asking the server went. */
 export type Outcome =
   | { ok: true; code: string }
-  | { ok: false; why: 'missing' | 'full' | 'busy' | 'unreachable' }
+  // `already`: a seat is being asked for, and this asking was dropped.
+  | { ok: false; why: 'missing' | 'full' | 'busy' | 'unreachable' | 'already' }
 
 const seat = atom({ plugin: 'brbbit', key: 'room' } as const, null, { shape: 'room-1' })
 
@@ -45,6 +46,8 @@ const LOOK_EVERY_MS = 1500
 const LOOK_AT_MOST_MS = 12_000
 /** How long an opponent is waited for before the person is given back to the bot. */
 const SEEK_FOR_MS = 30_000
+/** How long an opponent met by chance may be away before the seat is given up. */
+const ALONE_FOR_MS = 20_000
 /** How long the server is given to answer. */
 const PATIENCE_MS = 8000
 /** No answer about a room is longer than a few hundred bytes. */
@@ -59,6 +62,12 @@ let watch = 0
 // How long the room held has been waiting for an opponent, of all the looks
 // that found it so.
 let sought = 0
+// How long the opponent met by chance has been away, likewise.
+let alone = 0
+// Whether a seat is being asked for, and whether a move is being sent: one of
+// each at a time.
+let isEntering = false
+let isPressing = false
 
 /** A room's code as a person may have typed it, or null where it is not one. */
 export function codeFrom(typed: string) {
@@ -197,31 +206,63 @@ function refusalOf(status: number): Outcome {
   return { ok: false, why: status === 429 || status === 503 ? 'busy' : 'unreachable' }
 }
 
-/** Opens a room on `server` and seats this session in it. */
-export async function openRoom($: EngineInterface, server: string): Promise<Outcome> {
-  await leaveRoom($)
-  const { status, answer } = await send($, server, 'POST', '/v1/rooms', null, null)
+/**
+ * A name for one asking for a seat, of this session's own making. The request
+ * may reach the server more than once, sent again by whatever carries it: the
+ * server gives a ticket the one seat however often it arrives.
+ */
+function newTicket() {
+  const numbers = new Uint32Array(4)
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(numbers)
+  } else {
+    numbers.forEach((_, index) => {
+      numbers[index] = Math.floor(Math.random() * 0x1_0000_0000)
+    })
+  }
 
-  return status === 201 ? sit($, server, answer) : refusalOf(status)
+  return [...numbers].map(number => number.toString(16).padStart(8, '0')).join('')
+}
+
+/**
+ * Asks the server for a seat, at `path`, and takes the one it gives.
+ *
+ * One asking at a time. A click can reach this more than once before the
+ * first answer is back, and each answer would otherwise be a seat: the
+ * session would hold the last, and leave someone waiting across from each of
+ * the others.
+ */
+async function enter($: EngineInterface, server: string, path: string): Promise<Outcome> {
+  if (isEntering) {
+    return { ok: false, why: 'already' }
+  }
+  isEntering = true
+  try {
+    await leaveRoom($)
+    const { status, answer } = await send($, server, 'POST', path, null, { ticket: newTicket() })
+
+    return status === 201 ? await sit($, server, answer) : refusalOf(status)
+  } finally {
+    isEntering = false
+  }
+}
+
+/** Opens a room on `server` and seats this session in it. */
+export function openRoom($: EngineInterface, server: string): Promise<Outcome> {
+  return enter($, server, '/v1/rooms')
 }
 
 /**
  * Seats this session across from anyone: whoever is waiting for an opponent,
  * or nobody yet. The wait is not for ever (`SEEK_FOR_MS`).
  */
-export async function meetOpponent($: EngineInterface, server: string): Promise<Outcome> {
-  await leaveRoom($)
-  const { status, answer } = await send($, server, 'POST', '/v1/seats', null, null)
-
-  return status === 201 ? sit($, server, answer) : refusalOf(status)
+export function meetOpponent($: EngineInterface, server: string): Promise<Outcome> {
+  return enter($, server, '/v1/seats')
 }
 
 /** Seats this session in the room of this code. */
-export async function joinRoom($: EngineInterface, server: string, code: string): Promise<Outcome> {
-  await leaveRoom($)
-  const { status, answer } = await send($, server, 'POST', `/v1/rooms/${code}/seats`, null, null)
-
-  return status === 201 ? sit($, server, answer) : refusalOf(status)
+export function joinRoom($: EngineInterface, server: string, code: string): Promise<Outcome> {
+  return enter($, server, `/v1/rooms/${code}/seats`)
 }
 
 /** Plays the cell of this index, where the view says a press plays it. */
@@ -229,21 +270,26 @@ export async function pressInRoom($: EngineInterface, index: number) {
   const held = await roomIn($)
   const action = held?.view.board.cells[index]?.action
 
-  if (held === null || action === undefined || action === null) {
+  if (held === null || action === undefined || action === null || isPressing) {
     return
   }
-  const { status, answer } = await send(
-    $,
-    held.server,
-    'POST',
-    `/v1/rooms/${held.code}/moves`,
-    held.key,
-    { action },
-  )
-  // A move the server refuses changes nothing: the next look says where the
-  // room stands.
-  if (status === 200) {
-    await take($, held, fieldOf(answer, 'snapshot'), false)
+  isPressing = true
+  try {
+    const { status, answer } = await send(
+      $,
+      held.server,
+      'POST',
+      `/v1/rooms/${held.code}/moves`,
+      held.key,
+      { action },
+    )
+    // A move the server refuses changes nothing: the next look says where
+    // the room stands.
+    if (status === 200) {
+      await take($, held, fieldOf(answer, 'snapshot'), false)
+    }
+  } finally {
+    isPressing = false
   }
 }
 
@@ -270,6 +316,7 @@ export async function leaveRoom($: EngineInterface) {
 export function watchRoom($: EngineInterface) {
   watch += 1
   sought = 0
+  alone = 0
   lookLater($, watch, LOOK_EVERY_MS)
 }
 
@@ -312,6 +359,20 @@ async function look($: EngineInterface, mine: number, waited: number) {
     if (sought >= SEEK_FOR_MS) {
       await leaveRoom($)
       $.ui.toast('Nobody is around right now.')
+
+      return
+    }
+
+    // An opponent met by chance who has gone is not waited for: a stranger
+    // owes nobody a game. A friend may come back, and is waited for.
+    const isAlone =
+      fieldOf(said, 'isPublic') === true &&
+      fieldOf(said, 'isFull') === true &&
+      fieldOf(said, 'isOtherAway') === true
+    alone = isAlone ? alone + waited : 0
+    if (alone >= ALONE_FOR_MS) {
+      await leaveRoom($)
+      $.ui.toast('Your opponent has left.')
 
       return
     }

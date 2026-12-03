@@ -882,10 +882,13 @@ test('invite opens a room, and each move reaches the other side', WITH_SERVER, a
   // No level against a friend. The modes say the game is online.
   expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode'])
   expect((await viewOf(ui)).settings[0]?.options.find(option => option.isChosen)?.id).toBe('online')
-  // Opening a room sent no key, having none, and nothing but the request.
-  expect(server.sent).toEqual([
-    { method: 'POST', url: `${SERVER}/v1/rooms`, key: null, body: null },
-  ])
+  // Opening a room sent no key, having none, and nothing but a ticket: a
+  // name for this one asking, so that it is given one seat however often the
+  // request arrives.
+  expect(server.sent.length).toBe(1)
+  expect(server.sent[0]).toMatchObject({ method: 'POST', url: `${SERVER}/v1/rooms`, key: null })
+  expect(Object.keys(JSON.parse(server.sent[0]?.body ?? '{}') as object)).toEqual(['ticket'])
+  expect((JSON.parse(server.sent[0]?.body ?? '{}') as { ticket: string }).ticket).toMatch(/^[0-9a-f]{32}$/)
 
   // The friend joins: the next look finds the room full, and the move ours.
   server.join('K7QF2M')
@@ -1140,7 +1143,8 @@ test('a click on online finds an opponent, or gives up after half a minute', WIT
 
   // One click asks the server for anyone at all. Nobody is there yet.
   await click('set:mode:online')
-  expect(server.sent).toEqual([{ method: 'POST', url: `${SERVER}/v1/seats`, key: null, body: null }])
+  expect(server.sent.length).toBe(1)
+  expect(server.sent[0]).toMatchObject({ method: 'POST', url: `${SERVER}/v1/seats`, key: null })
   expect(await chosen()).toEqual(['online'])
   expect(await noteOn(ui)).toBe('Looking for an opponent')
   expect(await pressable(ui)).toBe(0)
@@ -1195,5 +1199,153 @@ test('a server that does not answer the click is said so, and the bot stays', WI
   await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
   expect(toasts).toEqual(['The game server did not answer. Try again in a moment.'])
   expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level'])
+  await ui.unmount()
+})
+
+test('a move the server does not take changes nothing, and can be made again', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const press = async () =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  expect(await pressable(ui)).toBe(9)
+
+  // The server is not there when the cell is pressed, then refuses the
+  // move: no mark is drawn that the server did not place, and the move is
+  // still the person's to make.
+  for (const status of [0, 409, 500]) {
+    server.instead.status = status
+    await press()
+    expect(await marksOn(ui)).toBe('.........')
+    expect(await pressable(ui)).toBe(9)
+  }
+
+  // It answers again: the same press lands.
+  server.instead.status = null
+  await press()
+  expect(await marksOn(ui)).toBe('....X....')
+
+  // `/brb off` closes the board as `/brb` does, and gives the seat up too.
+  await brb($, 'off')
+  expect(await drawn(ui)).toBeUndefined()
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  await ui.unmount()
+})
+
+test('three presses at once ask for one seat, and each asking has a ticket of its own', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.command.run(BRB)
+  const online = { type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) } as const
+  const seats = () => server.sent.filter(request => request.url === `${SERVER}/v1/seats`)
+
+  // One click that reaches the mod three times over, before the server has
+  // answered the first: one request, one seat. Each of the others would have
+  // been a seat too, and someone left waiting across from it.
+  await Promise.all([ui.pointer(online), ui.pointer(online), ui.pointer(online)])
+  expect(seats().length).toBe(1)
+  expect(await noteOn(ui)).toBe('Looking for an opponent')
+
+  // The same for an invitation typed twice in a hurry.
+  const said = await Promise.all([brb($, 'invite'), brb($, 'invite')])
+  expect(said.filter(text => text.startsWith('Room K7QF2M is open')).length).toBe(1)
+  expect(said).toContain('A seat is already being taken. One moment.')
+  expect(server.sent.filter(request => request.url === `${SERVER}/v1/rooms`).length).toBe(1)
+
+  // A later asking is another one, with another ticket.
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:bot')) })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  const tickets = seats().map(request => (JSON.parse(request.body ?? '{}') as { ticket: string }).ticket)
+  expect(tickets.length).toBe(2)
+  expect(new Set(tickets).size).toBe(2)
+
+  // A move pressed twice before the first is answered is sent once.
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  const cell = { type: 'down', button: 'left', ...(await at(ui, 'cell:4')) } as const
+  await Promise.all([ui.pointer(cell), ui.pointer(cell)])
+  expect(server.sent.filter(request => request.url.endsWith('/moves')).length).toBe(1)
+  await ui.unmount()
+})
+
+test('an opponent met by chance who has gone is not waited for', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.command.run(BRB)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  expect(await pressable(ui)).toBe(9)
+
+  // The server stops hearing from them. For a moment that may be nothing.
+  const room = server.rooms.get('PQRSTU')
+  if (room !== undefined) {
+    room.isOtherAway = true
+  }
+  await clock.advance(15_000)
+  expect(await noteOn(ui)).toBe('They are away')
+  expect(toasts).toEqual([])
+
+  // Twenty seconds of it: the seat is given up, and the bot's board is back.
+  await clock.advance(6000)
+  expect(toasts).toEqual(['Your opponent has left.'])
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level'])
+
+  // A friend who goes quiet is waited for: they may come back.
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  const friends = server.rooms.get('K7QF2M')
+  if (friends !== undefined) {
+    friends.isOtherAway = true
+  }
+  await clock.advance(120_000)
+  expect(await noteOn(ui)).toBe('They are away')
+  expect(toasts.length).toBe(1)
+  await ui.unmount()
+})
+
+test('drawn with Buttons, a press means what it means on the mod\'s own drawing', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await $.command.run(BRB)
+  const chosen = async (key: string) => (await ui.find({ key }))?.props.label
+
+  // The modes are offered here too, and `online` asks the server for a seat.
+  expect(await chosen('mode-bot')).toBe('bot, selected')
+  await ui.press({ key: 'mode-online' })
+  expect(server.sent.at(-1)).toMatchObject({ method: 'POST', url: `${SERVER}/v1/seats` })
+  expect(await chosen('mode-online')).toBe('online, selected')
+
+  // In the room, a cell is the server's to play, not the bot's.
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  await ui.press({ key: 'cell-4' })
+  expect(server.sent.at(-1)).toMatchObject({
+    method: 'POST',
+    url: `${SERVER}/v1/rooms/PQRSTU/moves`,
+    key: KEYS[0],
+    body: '{"action":{"cell":4}}',
+  })
+  expect(await ui.find(mark('X'))).toBeDefined()
+
+  // `bot` gives the seat up and brings the bot's board back, level and all.
+  await ui.press({ key: 'mode-bot' })
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await chosen('mode-bot')).toBe('bot, selected')
+  await ui.press({ key: 'level-hard' })
+  expect(await chosen('level-hard')).toBe('hard, selected')
   await ui.unmount()
 })

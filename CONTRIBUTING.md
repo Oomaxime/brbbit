@@ -211,8 +211,9 @@ The network is one call, `http.fetch`, and one file makes it:
 `hooks/room.ts`, to the game server and only once a person has asked to play
 against a friend. Keep it there. Two rules hold for anything that crosses it:
 
-- **Out, only the game.** A room's code, a seat's key, a move. Nothing that
-  says who the person is or what they are working on.
+- **Out, only the game.** A room's code, a seat's key, a move, and a random
+  ticket with each request for a seat. Nothing that says who the person is or
+  what they are working on.
 - **In, nothing is drawn as it came.** What the server says goes to the
   engine (`watch` in `room.rs`), which refuses what the rules could not have
   produced and writes every word of the view itself. A new field in what the

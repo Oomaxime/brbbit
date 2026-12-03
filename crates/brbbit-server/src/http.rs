@@ -173,10 +173,35 @@ fn read<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Response> {
         })
 }
 
+/// What a request for a seat may say.
 #[derive(Deserialize)]
-struct Opening {
+struct Asking {
     #[serde(default)]
     game: Option<String>,
+    /// A name the asker gives this asking, of its own making. A request for
+    /// a seat can reach the server more than once; with a ticket, it is given
+    /// the one seat however often it arrives.
+    #[serde(default)]
+    ticket: Option<String>,
+}
+
+impl Asking {
+    /// The request read from `body`, refused where its ticket is not one: a
+    /// ticket is kept for as long as its room, so it is short and plain.
+    fn read(body: &Bytes) -> Result<Asking, Response> {
+        let asking: Asking = read(body)?;
+        let is_plain = asking.ticket.as_deref().is_none_or(|ticket| {
+            (16..=64).contains(&ticket.len())
+                && ticket
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        });
+        if is_plain {
+            Ok(asking)
+        } else {
+            Err(refuse(StatusCode::BAD_REQUEST, "that is not a ticket"))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -185,30 +210,50 @@ struct Move {
 }
 
 async fn open(State(server): State<Arc<Server>>, body: Bytes) -> Response {
-    let asked: Opening = match read(&body) {
+    let asked = match Asking::read(&body) {
         Ok(asked) => asked,
         Err(refusal) => return refusal,
     };
     let now = server.now();
-    let opened = server.rooms().open(asked.game.as_deref(), now, &mut draw);
+    let opened = server.rooms().open(
+        asked.game.as_deref(),
+        asked.ticket.as_deref(),
+        now,
+        &mut draw,
+    );
 
     opened.map_or_else(Refusal::into_response, entered)
 }
 
 async fn meet(State(server): State<Arc<Server>>, body: Bytes) -> Response {
-    let asked: Opening = match read(&body) {
+    let asked = match Asking::read(&body) {
         Ok(asked) => asked,
         Err(refusal) => return refusal,
     };
     let now = server.now();
-    let met = server.rooms().meet(asked.game.as_deref(), now, &mut draw);
+    let met = server.rooms().meet(
+        asked.game.as_deref(),
+        asked.ticket.as_deref(),
+        now,
+        &mut draw,
+    );
 
     met.map_or_else(Refusal::into_response, entered)
 }
 
-async fn join(State(server): State<Arc<Server>>, Path(code): Path<String>) -> Response {
+async fn join(
+    State(server): State<Arc<Server>>,
+    Path(code): Path<String>,
+    body: Bytes,
+) -> Response {
+    let asked = match Asking::read(&body) {
+        Ok(asked) => asked,
+        Err(refusal) => return refusal,
+    };
     let now = server.now();
-    let joined = server.rooms().join(&code, now, &mut draw);
+    let joined = server
+        .rooms()
+        .join(&code, asked.ticket.as_deref(), now, &mut draw);
 
     joined.map_or_else(Refusal::into_response, entered)
 }
@@ -471,6 +516,100 @@ mod tests {
         assert_eq!(bob.body["snapshot"]["room"], ann.body["snapshot"]["room"]);
         assert_eq!(bob.body["snapshot"]["isFull"], true);
         assert_ne!(bob.body["key"], ann.body["key"]);
+        assert_eq!(server.counts().0, 1);
+    }
+
+    #[tokio::test]
+    async fn the_wire_is_what_the_mod_reads() {
+        // The mod's tests stand a server of their own in this one's place
+        // (adapters/claude-code/tests), and the mod reads these names
+        // (hooks/room.ts). A name changed here is changed in both.
+        let server = server(Allowance::default());
+        let names = |value: &Value| -> Vec<String> {
+            let mut names: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+            names.sort();
+            names
+        };
+        let told = [
+            "game",
+            "isFull",
+            "isOtherAway",
+            "isPublic",
+            "revision",
+            "room",
+            "seat",
+            "state",
+        ];
+
+        for path in ["/v1/rooms", "/v1/seats"] {
+            let entered = ask(&server, ANN, "POST", path, None, "").await;
+            assert_eq!(names(&entered.body), ["key", "snapshot"], "{path}");
+            assert_eq!(names(&entered.body["snapshot"]), told, "{path}");
+        }
+
+        let opened = ask(&server, BOB, "POST", "/v1/rooms", None, "").await;
+        let code = opened.body["snapshot"]["room"].as_str().unwrap().to_owned();
+        let key = opened.body["key"].as_str().unwrap().to_owned();
+        // A key is 32 characters of hexadecimal, which is what the mod takes.
+        assert_eq!(key.len(), 32);
+        assert!(key
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+
+        let room = format!("/v1/rooms/{code}");
+        let seen = ask(&server, BOB, "GET", &room, Some(&key), "").await;
+        assert_eq!(names(&seen.body), ["snapshot"]);
+        assert_eq!(names(&seen.body["snapshot"]), told);
+        let joined = ask(&server, ANN, "POST", &format!("{room}/seats"), None, "").await;
+        assert_eq!(names(&joined.body), ["key", "snapshot"]);
+        let moves = format!("{room}/moves");
+        let played = ask(
+            &server,
+            BOB,
+            "POST",
+            &moves,
+            Some(&key),
+            r#"{"action":{"cell":4}}"#,
+        )
+        .await;
+        assert_eq!(names(&played.body), ["snapshot"]);
+        let refused = ask(&server, BOB, "GET", &room, None, "").await;
+        assert_eq!(names(&refused.body), ["error"]);
+    }
+
+    #[tokio::test]
+    async fn one_asking_sent_three_times_takes_one_seat() {
+        let server = server(Allowance {
+            burst: 200,
+            ..Allowance::default()
+        });
+        let ann = r#"{"ticket":"0123456789abcdef0123456789abcdef"}"#;
+        let bob = r#"{"ticket":"fedcba9876543210fedcba9876543210"}"#;
+
+        let waiting = ask(&server, ANN, "POST", "/v1/seats", None, ann).await;
+        let mut seats = Vec::new();
+        for _ in 0..3 {
+            seats.push(ask(&server, BOB, "POST", "/v1/seats", None, bob).await);
+        }
+        for seat in &seats {
+            assert_eq!(seat.status, StatusCode::CREATED);
+            assert_eq!(seat.body["key"], seats[0].body["key"]);
+            assert_eq!(
+                seat.body["snapshot"]["room"],
+                waiting.body["snapshot"]["room"]
+            );
+            assert_eq!(seat.body["snapshot"]["isFull"], true);
+        }
+        assert_eq!(server.counts().0, 1);
+
+        // A ticket is short and plain, or it is refused and nobody is seated.
+        for ticket in ["short", "with spaces in it, quite long", &"x".repeat(65)] {
+            let body = format!(r#"{{"ticket":"{ticket}"}}"#);
+            for path in ["/v1/seats", "/v1/rooms"] {
+                let refused = ask(&server, ANN, "POST", path, None, &body).await;
+                assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{ticket}");
+            }
+        }
         assert_eq!(server.counts().0, 1);
     }
 
