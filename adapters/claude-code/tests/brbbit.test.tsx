@@ -952,7 +952,7 @@ test('join takes the other seat, and what goes wrong is said plainly', WITH_SERV
   await ui.unmount()
 })
 
-test('with no server set, nothing reaches the network', async ($, on) => {
+test('with no server set, nothing reaches the network', { options: { server: '' } }, async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })

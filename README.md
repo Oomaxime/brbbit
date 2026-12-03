@@ -71,9 +71,11 @@ hands with every game.
 - You play in turn, and the first move changes hands with every game. `/brb`
   closes the board and leaves the room.
 
-A game server keeps the room and checks every move. Its address is set in
-BRBbit's options (`/config`); with none set, BRBbit plays against the bot only
-and never reaches the network.
+A game server keeps the room and checks every move. BRBbit comes set to the
+project's own, and asks it nothing until you type one of those two commands.
+To play against the bot only, empty the `Game server` option in `/config`:
+BRBbit then cannot reach the network. To play on a server of your own, put its
+address there ([how to run one](crates/brbbit-server/README.md)).
 
 ## The game: tic-tac-toe with three marks
 

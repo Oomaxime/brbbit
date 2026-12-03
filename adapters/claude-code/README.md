@@ -34,8 +34,9 @@ A finished game starts the next one by itself, and the first move changes
 hands with every game.
 
 To play against a friend, type `/brb invite` and give them the code it
-answers; they type `/brb join` and the code. That needs a game server, whose
-address is set in the mod's options.
+answers; they type `/brb join` and the code. A game server keeps the room: the
+project's own, unless you put another address in the mod's `Game server`
+option, or empty it to play against the bot only.
 
 ## What it can do on your machine
 
