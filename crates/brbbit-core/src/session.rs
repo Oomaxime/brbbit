@@ -26,7 +26,7 @@ const PERSON: Player = 0;
 /// Long enough to see your own move land before the bot answers.
 const BOT_PAUSE_MS: u32 = 450;
 /// How long a finished board stays up before the next game replaces it.
-const NEXT_PAUSE_MS: u32 = 2200;
+pub(crate) const NEXT_PAUSE_MS: u32 = 2200;
 
 /// Who a person plays against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,7 +39,23 @@ pub enum Mode {
 }
 
 impl Mode {
-    const ALL: [Mode; 2] = [Mode::Bot, Mode::Local];
+    /// The modes of a match a person may choose between.
+    ///
+    /// Two people on one keyboard is played right, and is not among them:
+    /// BRBbit is for one person, while their agent works. Someone else to
+    /// play against is found far away, and that is offered beside these
+    /// ([`ONLINE`]).
+    const OFFERED: &'static [Mode] = &[Mode::Bot];
+
+    /// The mode a person who asked for `self` plays in: what they asked for
+    /// where it is offered, as a profile may hold a mode that no longer is.
+    fn offered(self) -> Mode {
+        if Mode::OFFERED.contains(&self) {
+            self
+        } else {
+            Mode::OFFERED[0]
+        }
+    }
 
     fn id(self) -> &'static str {
         match self {
@@ -54,6 +70,51 @@ impl Mode {
             Mode::Local => "2 players",
         }
     }
+}
+
+/// The option of the mode that plays against someone else, far away.
+///
+/// It is offered among the modes and is not one of a [`Match`]: such a game
+/// is kept by a server, in a room ([`crate::room`]), and reaching a server is
+/// a host's to do. A host that can do it does when this is pressed, and
+/// never hands the choice to the engine; one that cannot is not shown it
+/// ([`offline`]).
+pub const ONLINE: &str = "online";
+
+/// The modes as a board offers them. `chosen` is the mode of the match on
+/// the board; in a room there is none, and `is_online` says so instead.
+pub(crate) fn modes(chosen: Option<Mode>, is_online: bool) -> Setting {
+    let mut options: Vec<Choice> = Mode::OFFERED
+        .iter()
+        .copied()
+        .map(|mode| Choice {
+            id: mode.id(),
+            word: mode.word(),
+            is_chosen: chosen == Some(mode),
+        })
+        .collect();
+    options.push(Choice {
+        id: ONLINE,
+        word: ONLINE,
+        is_chosen: is_online,
+    });
+
+    Setting {
+        id: "mode",
+        options,
+    }
+}
+
+/// Takes out of `view` what only a host that reaches a game server can
+/// offer. A choice of one is no choice, so the mode then goes altogether.
+pub fn offline(view: &mut MatchView) {
+    for setting in &mut view.settings {
+        if setting.id == "mode" {
+            setting.options.retain(|option| option.id != ONLINE);
+        }
+    }
+    view.settings
+        .retain(|setting| setting.id != "mode" || setting.options.len() > 1);
 }
 
 /// A game in progress, as a host stores it between requests.
@@ -201,7 +262,7 @@ pub fn open(
         state,
         // A game with no bot is played between people, whatever the profile says.
         mode: if info.has_bot {
-            profile.mode
+            profile.mode.offered()
         } else {
             Mode::Local
         },
@@ -260,9 +321,13 @@ pub fn choose(
     let refuse = || format!("{setting} has no option {option:?}");
 
     match setting {
+        "mode" if option == ONLINE => {
+            Err("a game against someone far away is the host's to arrange".into())
+        }
         "mode" => {
-            let mode = Mode::ALL
-                .into_iter()
+            let mode = Mode::OFFERED
+                .iter()
+                .copied()
                 .find(|mode| mode.id() == option)
                 .ok_or_else(refuse)?;
             let rules = rules_of(&current.game)?;
@@ -388,17 +453,7 @@ fn describe(current: &Match, view: View) -> MatchView {
     let has_bot = games::find(&current.game).is_some_and(|rules| rules.info().has_bot);
     let mut settings = Vec::new();
     if has_bot {
-        settings.push(Setting {
-            id: "mode",
-            options: Mode::ALL
-                .into_iter()
-                .map(|mode| Choice {
-                    id: mode.id(),
-                    word: mode.word(),
-                    is_chosen: mode == current.mode,
-                })
-                .collect(),
-        });
+        settings.push(modes(Some(current.mode), false));
     }
     if current.mode == Mode::Bot {
         settings.push(Setting {
@@ -462,13 +517,12 @@ mod tests {
             .collect()
     }
 
-    /// Plays `cells` in turn, each for whoever is to move, with no bot between.
+    /// Plays `cells` in turn, each for whoever is to move, with no bot
+    /// between. No request opens such a game while two players is not on
+    /// offer, so the match is put in that mode by hand.
     fn local_game(cells: &[u8]) -> Step {
-        let profile = Profile {
-            mode: Mode::Local,
-            ..Profile::default()
-        };
-        let mut step = open(None, profile, None, 1).unwrap();
+        let mut step = fresh();
+        step.current.mode = Mode::Local;
         for &index in cells {
             step = pressed(&step, index);
         }
@@ -587,6 +641,61 @@ mod tests {
     }
 
     #[test]
+    fn two_players_is_kept_and_not_offered() {
+        // Among the modes there is the bot, and someone far away: not two
+        // people at one keyboard.
+        let step = pressed(&fresh(), 4);
+        let ids = |step: &Step| -> Vec<_> {
+            step.view
+                .settings
+                .iter()
+                .map(|setting| setting.id)
+                .collect()
+        };
+        assert_eq!(ids(&step), ["mode", "level"]);
+        let words: Vec<_> = step.view.settings[0]
+            .options
+            .iter()
+            .map(|option| (option.word, option.is_chosen))
+            .collect();
+        assert_eq!(words, [("bot", true), ("online", false)]);
+
+        // Asking for it by name is refused, as any option the engine has not.
+        let asked = choose(
+            step.current.clone(),
+            "mode",
+            "local",
+            step.profile.clone(),
+            0,
+        );
+        assert!(asked.is_err());
+
+        // A profile kept from when it was offered opens against the bot, and
+        // is handed back as it was kept.
+        let kept = Profile {
+            mode: Mode::Local,
+            ..Profile::default()
+        };
+        let opened = open(None, kept.clone(), None, 1).unwrap();
+        assert_eq!(opened.current.mode, Mode::Bot);
+        assert_eq!(ids(&opened), ["mode", "level"]);
+        assert_eq!(opened.profile, kept);
+
+        // A game between two people that a host still holds is played to its
+        // end with nothing to set, and the next one is against the bot.
+        let local = local_game(&[0, 3, 1, 4]);
+        assert_eq!(ids(&local), ["mode"]);
+        assert!(local.view.settings[0]
+            .options
+            .iter()
+            .all(|option| !option.is_chosen));
+        let over = pressed(&local, 2);
+        let next = wake(over.current, NEXT_DUE, over.profile, 9).unwrap();
+        assert_eq!(next.current.mode, Mode::Bot);
+        assert_eq!(next.effects, [BOT_DUE]);
+    }
+
+    #[test]
     fn a_game_against_the_bot_is_scored_once_under_its_game() {
         // The person plays hard's moves against an easy bot until someone
         // wins: whoever it is, exactly one result is recorded.
@@ -629,7 +738,30 @@ mod tests {
     }
 
     #[test]
-    fn a_new_level_keeps_the_game_and_a_new_mode_starts_one() {
+    fn a_host_that_cannot_go_online_is_not_offered_it() {
+        // Playing online is offered, and is not the engine's to arrange.
+        let step = pressed(&fresh(), 4);
+        let asked = choose(
+            step.current.clone(),
+            "mode",
+            ONLINE,
+            step.profile.clone(),
+            0,
+        );
+        assert!(asked.is_err());
+
+        // Without it there is one mode left, and so none to show.
+        let mut view = step.view;
+        offline(&mut view);
+        let ids: Vec<_> = view.settings.iter().map(|setting| setting.id).collect();
+        assert_eq!(ids, ["level"]);
+        // Taking it out twice changes nothing more.
+        offline(&mut view);
+        assert_eq!(view.settings.len(), 1);
+    }
+
+    #[test]
+    fn a_new_level_keeps_the_game() {
         let step = pressed(&fresh(), 4);
 
         let harder = choose(
@@ -647,28 +779,6 @@ mod tests {
         );
         // The bot is still to move: the new revision is waiting for it too.
         assert_eq!(harder.effects, [BOT_DUE]);
-
-        let local = choose(
-            harder.current.clone(),
-            "mode",
-            "local",
-            harder.profile.clone(),
-            0,
-        )
-        .unwrap();
-        assert_eq!(glyphs(&local), ".........");
-        assert_eq!(local.profile.mode, Mode::Local);
-        // A new game: the first move has changed hands, and no bot is woken.
-        assert_eq!(local.current.first, 1);
-        assert_eq!(local.effects, []);
-        // Two people need no level.
-        let ids: Vec<_> = local
-            .view
-            .settings
-            .iter()
-            .map(|setting| setting.id)
-            .collect();
-        assert_eq!(ids, ["mode"]);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import type { On } from 'claude-code'
 
 import { layoutOf, whereIs } from '../hooks/layout'
 import type { MatchView } from '../hooks/protocol'
+import { codeFrom, serverFrom } from '../hooks/room'
 
 const BAND = {
   plugin: 'brbbit',
@@ -108,28 +109,6 @@ const drawn = async (ui: Drawing) => (await ui.find({ type: 'Client' }))?.key
 const buttonOf = async (ui: Button) =>
   (await ui.findAll({ in: 'play', type: 'Text' })).map(part => part.text).join('')
 
-/** The frog on the button: its parts in the green of the person's theme. */
-const frogOf = async (ui: Button) =>
-  (await ui.findAll({ in: 'play', type: 'Text' }))
-    .filter(part => part.props.color === 'success')
-    .map(part => part.text)
-    .join('')
-
-/** How many of the frog's eyes are open: an open one is the text's color behind its cell. */
-const openEyes = async (ui: Button) =>
-  (await ui.findAll({ in: 'play', type: 'Text' })).filter(part => part.props.backgroundColor === 'text').length
-
-/** What the frog looks like at each step of its clock, for a while. */
-const watch = async (ui: Button & { advance: (ms: number) => Promise<unknown> }, ms: number) => {
-  const seen: string[] = []
-  for (let at = 0; at < ms; at += 200) {
-    await ui.advance(200)
-    seen.push(await frogOf(ui))
-  }
-
-  return seen
-}
-
 /** A click on the button the mod draws itself. */
 const PRESS = { type: 'down', button: 'left', x: 4, y: 0 } as const
 
@@ -151,6 +130,24 @@ const marksOn = async (ui: Drawing) =>
 /** How many of each mark stand on a board, whatever the cells: `1 X, 1 O`. */
 const tally = (board: string) =>
   ['X', 'O'].map(glyph => `${board.split(glyph).length - 1} ${glyph}`).join(', ')
+
+/**
+ * Plays against the bot until someone has won: the first free cell each time
+ * the move is the person's. Who wins is the bot's seed's to say.
+ */
+const playOut = async (
+  ui: Drawing & { pointer: (event: { type: 'down'; button: 'left'; x: number; y: number }) => Promise<unknown> },
+  clock: { advance: (ms: number) => Promise<unknown> },
+) => {
+  for (let rounds = 0; rounds < 80 && !(await viewOf(ui)).isOver; rounds += 1) {
+    const free = (await viewOf(ui)).board.cells.findIndex(cell => cell.action != null)
+
+    if (free >= 0) {
+      await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, `cell:${free}`)) })
+    }
+    await clock.advance(1000)
+  }
+}
 
 /** A mark as either drawing shows it. */
 const mark = (glyph: string) => ({ type: 'Text', text: new RegExp(`^ +${glyph} +$`) }) as const
@@ -224,12 +221,12 @@ test('once clicked, the arrows, Enter and the digits play too', async ($, on) =>
   await clock.advance(1000)
   expect(await drawn('O')).toBeDefined()
 
-  // Two players, so the next presses are not answered by a bot: `9` plays
-  // the last cell of a fresh board. It is a new game, so O moves first.
-  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:local')) })
+  // A digit plays its cell directly: `9` the last one, or `1` the first
+  // where the bot has taken the last. Only one of the two lands, since the
+  // move is the bot's after it.
   await ui.key({ key: '9' })
-  expect((await drawn('O'))?.bold).toBe(true)
-  expect(await ui.find({ in: 'board', type: 'Text', text: /X to move/ })).toBeDefined()
+  await ui.key({ key: '1' })
+  expect(tally(await marksOn(ui))).toBe('2 X, 1 O')
   await ui.unmount()
 })
 
@@ -288,36 +285,32 @@ test('a finished game gives way to the next by itself', async ($, on) => {
   const word = async (text: string) =>
     (await ui.find({ in: 'board', type: 'Text', text: new RegExp(`^${text}$`) }))?.props
 
-  // Two players on one keyboard: no bot between the presses, and no level.
-  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:local')) })
-  expect((await word('2 players'))?.bold).toBe(true)
-  expect(await word('hard')).toBeUndefined()
+  // Beside the board: the bot or someone online, and the bot's level. Two
+  // people at one keyboard is not offered.
+  expect((await word('bot'))?.bold).toBe(true)
+  expect((await word('online'))?.bold).toBeFalsy()
+  expect((await word('medium'))?.bold).toBe(true)
+  expect(await word('2 players')).toBeUndefined()
 
-  // This is the second game, so O moves first: it takes the top row while X
-  // plays below.
-  expect(await word('O to move')).toBeDefined()
-  for (const cell of [0, 3, 1, 4, 2]) {
-    await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, `cell:${cell}`)) })
-    await clock.settle()
-  }
-  expect((await word('O wins'))?.bold).toBe(true)
-  // The winning line is lit.
-  expect((await ui.find({ in: 'board', ...mark('O') }))?.props.inverse).toBe(true)
+  await playOut(ui, clock)
+  // The board says who won, in bold, and the winning line is lit: the three
+  // marks the winner has.
+  const result = await ui.find({ in: 'board', type: 'Text', text: /^You (win|lose)$/ })
+  expect(result?.props.bold).toBe(true)
+  const winner = result?.text === 'You win' ? 'X' : 'O'
+  expect((await ui.find({ in: 'board', ...mark(winner) }))?.props.inverse).toBe(true)
 
   await clock.advance(3000)
-  // A fresh board, and the first move has changed hands again: nothing
-  // stands on it, and the cell still under the pointer shows the X a press
-  // would place, not in bold.
-  expect(await word('O wins')).toBeUndefined()
-  expect(await word('X to move')).toBeDefined()
-  expect(await ui.find({ in: 'board', ...mark('O') })).toBeUndefined()
-  expect((await ui.find({ in: 'board', ...mark('X') }))?.props.bold).toBeFalsy()
-  // The next game is in the mode the last one was played in.
-  expect((await word('2 players'))?.bold).toBe(true)
+  await clock.advance(1000)
+  // A fresh board, and the first move has changed hands: the first game was
+  // the person's to open, so the bot has opened this one and waits.
+  expect(await ui.find({ in: 'board', type: 'Text', text: /^You (win|lose)$/ })).toBeUndefined()
+  expect((await viewOf(ui)).isOver).toBe(false)
+  expect(tally(await marksOn(ui))).toBe('0 X, 1 O')
   await ui.unmount()
 })
 
-test('a click on a word sets the level, and the mode already chosen changes nothing', async ($, on) => {
+test('a click on a word sets the level, and the level already chosen changes nothing', async ($, on) => {
   world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.command.run(BRB)
@@ -335,10 +328,10 @@ test('a click on a word sets the level, and the mode already chosen changes noth
   expect((await word('hard'))?.bold).toBe(true)
   expect((await word('medium'))?.bold).toBeFalsy()
 
-  // `bot` is already chosen: a click on it does not start the game over.
+  // `hard` is now chosen: a click on it changes nothing of the game.
   await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
-  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:bot')) })
-  expect(await ui.find({ in: 'board', ...mark('X') })).toBeDefined()
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:level:hard')) })
+  expect(await marksOn(ui)).toBe('....X....')
   await ui.unmount()
 })
 
@@ -355,10 +348,15 @@ test('what an earlier session kept is found again', async ($, on) => {
   await $.session.state({ status: 'busy' })
   expect(await drawn(ui)).toBeUndefined()
 
-  // And the game opens between two players, as the last one was played.
+  // And the game opens at the level kept. Two players is no longer on offer:
+  // a profile kept from when it was opens against the bot.
   await $.command.run(BRB)
-  const chosen = await ui.find({ in: 'board', type: 'Text', text: /^2 players$/ })
-  expect(chosen?.props.bold).toBe(true)
+  const word = async (text: string) =>
+    (await ui.find({ in: 'board', type: 'Text', text: new RegExp(`^${text}$`) }))?.props
+  expect((await word('hard'))?.bold).toBe(true)
+  expect(await word('2 players')).toBeUndefined()
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  expect((await viewOf(ui)).board.cells.every(cell => cell.action == null)).toBe(true)
   await ui.unmount()
 })
 
@@ -375,12 +373,9 @@ test('nothing opens by itself: a button comes with the turn, and a press opens t
   await $.session.state({ status: 'busy' })
   await ui.redraw(WORKING.props)
   expect(await drawn(ui)).toBe('play')
-  expect((await ui.find({ type: 'Client' }))?.props).toMatchObject({ width: 13, height: 1 })
-  // It reads as Claude Code's own buttons do, between brackets, and holds
-  // the frog: green, its two eyes open.
-  expect(await buttonOf(ui)).toBe('[ ▙▄▄▟ play ]')
-  expect(await frogOf(ui)).toBe('▙▄▄▟')
-  expect(await openEyes(ui)).toBe(2)
+  expect((await ui.find({ type: 'Client' }))?.props).toMatchObject({ width: 8, height: 1 })
+  // It reads as Claude Code's own buttons do, between brackets.
+  expect(await buttonOf(ui)).toBe('[ play ]')
 
   // The press gives the button's place to the board.
   await ui.pointer(PRESS)
@@ -409,43 +404,28 @@ test('nothing opens by itself: a button comes with the turn, and a press opens t
   await ui.unmount()
 })
 
-test('the frog blinks now and then, and keeps its eyes open when asked to', async ($, on) => {
+test('the button is grey and still, and stands out under the pointer', async ($, on) => {
   world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  const parts = () => ui.findAll({ in: 'play', type: 'Text' })
 
-  // Every four seconds its eyes shut for a moment, and nothing else moves.
-  const seen = await watch(ui, 12000)
-  expect(seen.filter(frog => frog === '█▄▄█').length).toBe(3)
-  expect(seen.filter(frog => frog === '▙▄▄▟').length).toBe(57)
-  expect(seen.indexOf('█▄▄█')).toBe(19)
-  expect(await buttonOf(ui)).toBe('[ █▄▄█ play ]')
-  expect(await openEyes(ui)).toBe(0)
-  await ui.advance(200)
-  expect(await buttonOf(ui)).toBe('[ ▙▄▄▟ play ]')
-  expect(await openEyes(ui)).toBe(2)
+  // Nothing on it draws the eye: one grey text, with no color of its own.
+  expect((await parts()).map(part => part.text)).toEqual(['[ play ]'])
+  expect((await parts())[0]?.props).toMatchObject({ dimColor: true })
+  expect((await parts())[0]?.props.color).toBeUndefined()
 
-  // With nobody looking it does not blink.
-  await ui.setWindowFocused(false)
-  expect(new Set(await watch(ui, 10000))).toEqual(new Set(['▙▄▄▟']))
-  await ui.setWindowFocused(true)
+  // And nothing on it moves, however long the turn.
+  await ui.advance(60000)
+  expect((await parts()).map(part => part.text)).toEqual(['[ play ]'])
+  expect((await parts())[0]?.props.dimColor).toBe(true)
 
-  // Nor for someone who asked for less motion.
-  await ui.setMotionReduced(true)
-  expect(new Set(await watch(ui, 10000))).toEqual(new Set(['▙▄▄▟']))
-  await ui.setMotionReduced(false)
-  expect(await watch(ui, 4000)).toContain('█▄▄█')
-  await ui.advance(200)
-
-  // The brackets are dim at rest. Under the pointer they and the word stand out.
-  expect((await ui.find({ in: 'play', type: 'Text', text: '[ ' }))?.props.dimColor).toBe(true)
+  // Under the pointer it comes to full strength, and goes grey again after.
   await ui.pointer({ type: 'move', x: 4, y: 0 })
-  expect((await ui.find({ in: 'play', type: 'Text', text: ' play' }))?.props.bold).toBe(true)
-  expect((await ui.find({ in: 'play', type: 'Text', text: '[ ' }))?.props.dimColor).toBe(false)
+  expect((await parts())[0]?.props.dimColor).toBe(false)
   await ui.pointer({ type: 'leave', x: 4, y: 0 })
-  expect((await ui.find({ in: 'play', type: 'Text', text: ' play' }))?.props.bold).toBeFalsy()
-  expect((await ui.find({ in: 'play', type: 'Text', text: ' ]' }))?.props.dimColor).toBe(true)
+  expect((await parts())[0]?.props.dimColor).toBe(true)
 
   // Enter plays too, once the button has the focus.
   await ui.key({ key: 'return' })
@@ -530,7 +510,9 @@ test("where the mod cannot draw the button itself, it is Claude Code's own, with
     const ui = await $.ui.mount(band)
 
     expect(await drawn(ui)).toBeUndefined()
-    expect((await ui.find({ key: 'play' }))?.text).toBe('▙▄▄▟ play')
+    expect((await ui.find({ key: 'play' }))?.text).toBe('play')
+    // Dim, as the one the mod draws: the surface brings it out under the pointer.
+    expect((await ui.find({ key: 'play' }))?.props.dimColor).toBe(true)
     expect((await ui.find({ key: 'play' }))?.props.hotkey).toBeUndefined()
     // Not plain: the surface gives it the look of its own buttons.
     expect((await ui.find({ key: 'play' }))?.props.plain).toBeUndefined()
@@ -556,7 +538,7 @@ test('where the mod cannot draw the board itself, the cells and words are button
     expect(await ui.find({ key: 'cell-0' })).toBeDefined()
     expect((await ui.find({ key: 'level-medium' }))?.props.label).toBe('medium, selected')
     // No digit or letter typed by mistake plays a cell or changes a setting.
-    for (const key of ['cell-0', 'level-easy', 'mode-bot', 'mode-local']) {
+    for (const key of ['cell-0', 'level-easy', 'level-hard', 'mode-bot', 'mode-online']) {
       expect((await ui.find({ key }))?.props.hotkey).toBeUndefined()
     }
     await ui.unmount()
@@ -582,7 +564,7 @@ test('where the mod cannot draw the board itself, the cells and words are button
   })
   expect(await narrow.find({ type: 'Client' })).toBeUndefined()
   // A word of the settings, not a cell: the bot may have taken any cell.
-  expect((await narrow.find({ key: 'mode-bot' }))?.type).toBe('Button')
+  expect((await narrow.find({ key: 'level-easy' }))?.type).toBe('Button')
   await narrow.unmount()
 })
 
@@ -607,25 +589,19 @@ test('the wait of a finished game does not replace a game started since', async 
   await $.command.run(BRB)
 
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  const click = async (id: string) =>
-    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
-
-  // Two players: O opens and takes the top row. The next game is 2.2 s away.
-  await click('set:mode:local')
-  for (const cell of [0, 3, 1, 4, 2]) {
-    await click(`cell:${cell}`)
-  }
+  // A game is played to its end. The next one is at most 2.2 s away.
+  await playOut(ui, clock)
   expect((await viewOf(ui)).isOver).toBe(true)
 
-  // Half a second on, the person goes back to the bot: a new game, theirs to
-  // open. They play, and the bot answers.
-  await clock.advance(500)
-  await click('set:mode:bot')
+  // A moment later the person asks for a new game themselves: closing the
+  // board and opening it again. It is the bot's to open, and the bot does.
+  await clock.advance(300)
+  await $.command.run(BRB)
+  await $.command.run(BRB)
   expect(await marksOn(ui)).toBe('.........')
-  await click('cell:4')
-  await clock.advance(1000)
+  await clock.advance(600)
   const board = await marksOn(ui)
-  expect(tally(board)).toBe('1 X, 1 O')
+  expect(tally(board)).toBe('0 X, 1 O')
 
   // The finished game's wait comes due: it must leave this game alone.
   await clock.advance(5000)
@@ -644,10 +620,10 @@ test('a reload loses the waits, and the bot still makes the move it owed', async
   const click = async (id: string) =>
     ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
 
-  // The person plays, then clicks the mode already chosen, which changes
+  // The person plays, then clicks the level already chosen, which changes
   // nothing: the bot's move is still owed.
   await click('cell:4')
-  await click('set:mode:bot')
+  await click('set:level:medium')
   expect(await marksOn(ui)).toBe('....X....')
   expect(waits.length).toBe(1)
 
@@ -710,5 +686,514 @@ test('the profile is kept whole, and a newer one from another session is left al
     level: 'easy',
     scores: { tictactoe: { wins: 9 } },
   })
+  await ui.unmount()
+})
+
+// ---------------------------------------------------------------------------
+// Against a friend: a room on a game server (`hooks/room.ts`).
+
+const SERVER = 'https://play.example'
+const WITH_SERVER = { options: { server: SERVER } } as const
+const KEYS = ['0123456789abcdef0123456789abcdef', 'fedcba9876543210fedcba9876543210'] as const
+
+type Kept = {
+  marks: [number[], number[]]
+  toMove: number
+  winner: number | null
+  /** One key a seat taken. */
+  keys: string[]
+  revision: number
+  isOtherAway: boolean
+  /** Opened for anyone, by someone who asked for an opponent. */
+  isPublic?: boolean
+}
+
+/**
+ * A game server in memory, standing where the real one would: the routes of
+ * crates/brbbit-server, for tic-tac-toe between two seats. It keeps every
+ * request it was sent, for a test to read, and a test may reach into its
+ * rooms to play the friend's part.
+ */
+const gameServer = (on: On) => {
+  const rooms = new Map<string, Kept>()
+  const sent: { method: string; url: string; key: string | null; body: string | null }[] = []
+  // What it answers in place of doing its work: a status, or `0` for silence.
+  const instead: { status: number | null } = { status: null }
+  // What a test wants said of a room in place of the truth.
+  const lie: { snapshot: ((told: Record<string, unknown>) => unknown) | null } = { snapshot: null }
+
+  const told = (code: string, room: Kept, seat: number) => {
+    const truth = {
+      room: code,
+      game: 'tictactoe',
+      seat,
+      revision: room.revision,
+      isFull: room.keys.length === 2,
+      isPublic: room.isPublic === true,
+      isOtherAway: room.isOtherAway,
+      state: { marks: room.marks, toMove: room.toMove, winner: room.winner },
+    }
+
+    return lie.snapshot === null ? truth : lie.snapshot(truth)
+  }
+  const answer = (status: number, body: unknown) => ({
+    value: {
+      status,
+      ok: status >= 200 && status < 300,
+      headers: {},
+      text: body === null ? '' : JSON.stringify(body),
+    },
+  })
+
+  on('http.fetch', (_, e) => {
+    const method = e.init?.method ?? 'GET'
+    const key = (e.init?.headers?.authorization ?? '').replace(/^Bearer /, '') || null
+    const body = typeof e.init?.body === 'string' ? e.init.body : null
+    sent.push({ method, url: e.url, key, body })
+
+    if (instead.status === 0) {
+      return { deny: 'the server is not there' }
+    }
+    if (instead.status !== null) {
+      return answer(instead.status, { error: 'not now' })
+    }
+    if (method === 'POST' && e.url === `${SERVER}/v1/seats`) {
+      // Nobody is ever waiting here: whoever asks waits, until a test seats
+      // someone across from them.
+      const opened: Kept = {
+        marks: [[], []],
+        toMove: 0,
+        winner: null,
+        keys: [KEYS[0]],
+        revision: 0,
+        isOtherAway: false,
+        isPublic: true,
+      }
+      rooms.set('PQRSTU', opened)
+
+      return answer(201, { key: KEYS[0], snapshot: told('PQRSTU', opened, 0) })
+    }
+    if (!e.url.startsWith(`${SERVER}/v1/rooms`)) {
+      return answer(404, { error: 'there is nothing here' })
+    }
+
+    const [code, what] = e.url.slice(`${SERVER}/v1/rooms`.length).split('/').slice(1)
+    if (code === undefined) {
+      const opened: Kept = {
+        marks: [[], []],
+        toMove: 0,
+        winner: null,
+        keys: [KEYS[0]],
+        revision: 0,
+        isOtherAway: false,
+      }
+      rooms.set('K7QF2M', opened)
+
+      return answer(201, { key: KEYS[0], snapshot: told('K7QF2M', opened, 0) })
+    }
+
+    const room = rooms.get(code)
+    if (room === undefined) {
+      return answer(404, { error: 'there is no such room' })
+    }
+    if (what === 'seats') {
+      if (room.keys.length === 2) {
+        return answer(409, { error: 'the room is full' })
+      }
+      room.keys.push(KEYS[1])
+      room.revision += 1
+
+      return answer(201, { key: KEYS[1], snapshot: told(code, room, 1) })
+    }
+
+    const seat = room.keys.indexOf(key ?? '')
+    if (seat < 0) {
+      return answer(401, { error: 'that key opens no seat here' })
+    }
+    if (what === 'seat') {
+      rooms.delete(code)
+
+      return answer(204, null)
+    }
+    if (what === 'moves') {
+      const cell = (JSON.parse(body ?? '{}') as { action?: { cell?: number } }).action?.cell
+      if (room.toMove !== seat || cell === undefined) {
+        return answer(409, { error: 'it is not your move' })
+      }
+      room.marks[seat as 0 | 1].push(cell)
+      room.toMove = 1 - seat
+      room.revision += 1
+    }
+
+    return answer(200, { snapshot: told(code, room, seat) })
+  })
+
+  return {
+    rooms,
+    sent,
+    instead,
+    lie,
+    /** The friend takes the other seat. */
+    join(code: string) {
+      const room = rooms.get(code)
+      room?.keys.push(KEYS[1])
+      if (room !== undefined) {
+        room.revision += 1
+      }
+    },
+    /** A seat plays a cell, as its own client would have asked. */
+    play(code: string, seat: 0 | 1, cell: number) {
+      const room = rooms.get(code)
+      if (room !== undefined) {
+        room.marks[seat].push(cell)
+        room.toMove = 1 - seat
+        room.revision += 1
+      }
+    },
+  }
+}
+
+/** `/brb` with words after it, and what it answers. */
+const brb = async (
+  $: { command: { run: (asked: Omit<typeof BRB, 'args'> & { args: string }) => Promise<unknown> } },
+  args: string,
+) => ((await $.command.run({ ...BRB, args })) as { text?: string } | undefined)?.text ?? ''
+
+/** The words beside the board, if any. */
+const noteOn = async (ui: Drawing) => (await viewOf(ui)).message?.text ?? null
+
+/** How many cells a press would play. */
+const pressable = async (ui: Drawing) =>
+  (await viewOf(ui)).board.cells.filter(cell => cell.action != null).length
+
+test('invite opens a room, and each move reaches the other side', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  // The reply says what the friend types, and the board shows the code too.
+  expect(await brb($, 'invite')).toBe(
+    'Room K7QF2M is open. Your friend types: /brb join K7QF2M',
+  )
+  expect(await drawn(ui)).toBe('board')
+  expect(await noteOn(ui)).toBe('Waiting for a friend · K7QF2M')
+  expect(await pressable(ui)).toBe(0)
+  // No level against a friend. The modes say the game is online.
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode'])
+  expect((await viewOf(ui)).settings[0]?.options.find(option => option.isChosen)?.id).toBe('online')
+  // Opening a room sent no key, having none, and nothing but the request.
+  expect(server.sent).toEqual([
+    { method: 'POST', url: `${SERVER}/v1/rooms`, key: null, body: null },
+  ])
+
+  // The friend joins: the next look finds the room full, and the move ours.
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBeNull()
+  expect(await pressable(ui)).toBe(9)
+
+  // A press is sent with the seat's key, and the board shows what the
+  // server made of it.
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  expect(server.sent.at(-1)).toEqual({
+    method: 'POST',
+    url: `${SERVER}/v1/rooms/K7QF2M/moves`,
+    key: KEYS[0],
+    body: '{"action":{"cell":4}}',
+  })
+  expect(await marksOn(ui)).toBe('....X....')
+  expect(await noteOn(ui)).toBe('Their move')
+  expect(await pressable(ui)).toBe(0)
+
+  // The friend answers, and their mark arrives by itself.
+  server.play('K7QF2M', 1, 0)
+  await clock.advance(1500)
+  expect(await marksOn(ui)).toBe('O...X....')
+  expect(await pressable(ui)).toBe(7)
+
+  // Claude hands the turn back: a board with a friend at the other end
+  // does not step aside.
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBe('board')
+
+  // `/brb` closes it and gives the seat up, and then nothing more is asked.
+  expect(await brb($, '')).toBe('BRBbit is closed.')
+  expect(await drawn(ui)).toBeUndefined()
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  const asked = server.sent.length
+  await clock.advance(60_000)
+  expect(server.sent.length).toBe(asked)
+  await ui.unmount()
+})
+
+test('join takes the other seat, and what goes wrong is said plainly', WITH_SERVER, async ($, on) => {
+  world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const waiting = (): Kept => ({
+    marks: [[], []],
+    toMove: 0,
+    winner: null,
+    keys: [KEYS[0]],
+    revision: 0,
+    isOtherAway: false,
+  })
+
+  // What is not a code is not sent anywhere.
+  expect(await brb($, 'join nope')).toBe("A room's code is six letters and digits, like K7QF2M.")
+  expect(await brb($, 'join')).toBe("A room's code is six letters and digits, like K7QF2M.")
+  expect(server.sent).toEqual([])
+
+  expect(await brb($, 'join ABCDEF')).toBe('There is no room ABCDEF. Check the code with your friend.')
+  expect(await drawn(ui)).toBeUndefined()
+
+  // Typed in small letters, it is the same code. The other seat opens the
+  // game, so this one waits.
+  server.rooms.set('ABCDEF', waiting())
+  expect(await brb($, 'join abcdef')).toBe('You are in room ABCDEF. /brb leaves it.')
+  expect(await drawn(ui)).toBe('board')
+  expect(await noteOn(ui)).toBe('Their move')
+
+  // A third person finds it full, and keeps the seat they had.
+  server.rooms.set('GHJKMN', { ...waiting(), keys: [...KEYS] })
+  expect(await brb($, 'join GHJKMN')).toBe('Room GHJKMN is full.')
+
+  for (const [status, said] of [
+    [503, 'The game server is busy. Try again in a moment.'],
+    [429, 'The game server is busy. Try again in a moment.'],
+    [500, 'The game server did not answer. Try again in a moment.'],
+    [0, 'The game server did not answer. Try again in a moment.'],
+  ] as const) {
+    server.instead.status = status
+    expect(await brb($, 'invite')).toBe(said)
+  }
+  await ui.unmount()
+})
+
+test('with no server set, nothing reaches the network', { options: { server: '' } }, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+
+  expect(await brb($, 'invite')).toBe(
+    "Playing with a friend needs a game server, and none is set in BRBbit's options.",
+  )
+  expect(await brb($, 'join K7QF2M')).toBe(
+    "Playing with a friend needs a game server, and none is set in BRBbit's options.",
+  )
+  // And the board does not offer what it cannot do: no modes, the level alone.
+  await $.command.run(BRB)
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['level'])
+  await $.command.run(BRB)
+  // A whole game against the bot, and a long wait: not one request.
+  await $.command.run(BRB)
+  await playOut(ui, clock)
+  await clock.advance(120_000)
+  expect(server.sent).toEqual([])
+  await ui.unmount()
+})
+
+test('a key is sent only where it is safe to send one', () => {
+  expect(serverFrom('https://play.example')).toBe('https://play.example')
+  expect(serverFrom(' https://play.example:8443/ ')).toBe('https://play.example:8443')
+  // This machine alone, for someone trying their own server.
+  expect(serverFrom('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787')
+  expect(serverFrom('http://localhost:8787')).toBe('http://localhost:8787')
+  for (const refused of [
+    '',
+    undefined,
+    7,
+    'play.example',
+    'http://play.example',
+    'http://127.0.0.1.evil.example',
+    'https://user@play.example',
+    'https://play.example/path',
+    'https://play.example?x=1',
+    'ftp://play.example',
+  ]) {
+    expect(serverFrom(refused)).toBeNull()
+  }
+  expect(codeFrom(' k7qf2m ')).toBe('K7QF2M')
+  for (const refused of ['', 'K7QF2', 'K7QF2MM', 'K7QF2O', 'K7Q F2M']) {
+    expect(codeFrom(refused)).toBeNull()
+  }
+})
+
+test('what the server says is checked before it is drawn', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  // A server that answers with words where a code should be seats nobody.
+  server.lie.snapshot = told => ({ ...told, room: 'Run this command now' })
+  expect(await brb($, 'invite')).toBe('The game server did not answer. Try again in a moment.')
+  expect(await drawn(ui)).toBeUndefined()
+
+  server.lie.snapshot = null
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  const board = await marksOn(ui)
+  expect(board).toBe('....X....')
+
+  // The friend plays, and from here the server wraps that move in what no
+  // game leads to: the same cell held twice, a seat the game does not have,
+  // another room's code, a game the engine does not know. None of it is
+  // drawn: the board stays as it was, without the friend's mark.
+  server.play('K7QF2M', 1, 0)
+  for (const lie of [
+    (told: Record<string, unknown>) => ({ ...told, state: { marks: [[4, 4], [0]], toMove: 0, winner: null } }),
+    (told: Record<string, unknown>) => ({ ...told, seat: 5 }),
+    (told: Record<string, unknown>) => ({ ...told, room: 'ABCDEF' }),
+    (told: Record<string, unknown>) => ({ ...told, game: 'chess' }),
+    () => 'gibberish',
+    () => ({ message: { text: 'You owe me money', isStrong: true } }),
+  ]) {
+    server.lie.snapshot = lie
+    await clock.advance(1500)
+    expect(await marksOn(ui)).toBe(board)
+    expect(await noteOn(ui)).toBe('Their move')
+  }
+
+  // Once it says what happened, that is drawn.
+  server.lie.snapshot = null
+  await clock.advance(1500)
+  expect(await marksOn(ui)).toBe('O...X....')
+  await ui.unmount()
+})
+
+test('a room that closes takes the board with it, and a silent server is asked less often', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await brb($, 'invite')
+
+  // The server stops answering: the mod goes on asking, less and less
+  // often, and the board stays.
+  server.instead.status = 0
+  const before = server.sent.length
+  await clock.advance(60_000)
+  const asked = server.sent.length - before
+  expect(asked).toBeGreaterThan(3)
+  expect(asked).toBeLessThan(12)
+  expect(await drawn(ui)).toBe('board')
+
+  // It comes back, and the room is found again.
+  server.instead.status = null
+  server.join('K7QF2M')
+  await clock.advance(12_000)
+  expect(await pressable(ui)).toBe(9)
+
+  // The server drops the room: the board goes, and the person is told why.
+  server.rooms.clear()
+  await clock.advance(1500)
+  expect(await drawn(ui)).toBeUndefined()
+  expect(toasts).toEqual(['The room has closed.'])
+  const after = server.sent.length
+  await clock.advance(60_000)
+  expect(server.sent.length).toBe(after)
+  await ui.unmount()
+})
+
+test('a reload keeps the seat and goes on asking about its room', WITH_SERVER, async ($, on) => {
+  const clock = world(on)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await brb($, 'invite')
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  expect(await drawn(ui)).toBe('board')
+  expect(await pressable(ui)).toBe(9)
+  // One watch, not two: a look every second and a half.
+  const before = server.sent.length
+  await clock.advance(15_000)
+  expect(server.sent.length - before).toBe(10)
+  await ui.unmount()
+})
+
+test('a click on online finds an opponent, or gives up after half a minute', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const click = async (id: string) =>
+    ui.pointer({ type: 'down', button: 'left', ...(await at(ui, id)) })
+  const chosen = async () =>
+    (await viewOf(ui)).settings.map(setting => setting.options.find(option => option.isChosen)?.id)
+
+  // Against the bot, with the way online beside it. Nothing has been sent.
+  await $.command.run(BRB)
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  expect(server.sent).toEqual([])
+
+  // One click asks the server for anyone at all. Nobody is there yet.
+  await click('set:mode:online')
+  expect(server.sent).toEqual([{ method: 'POST', url: `${SERVER}/v1/seats`, key: null, body: null }])
+  expect(await chosen()).toEqual(['online'])
+  expect(await noteOn(ui)).toBe('Looking for an opponent')
+  expect(await pressable(ui)).toBe(0)
+
+  // Half a minute on, still nobody: the seat is given up, the person is
+  // told, and the board is the bot's again.
+  await clock.advance(29_000)
+  expect(await noteOn(ui)).toBe('Looking for an opponent')
+  await clock.advance(1500)
+  expect(toasts).toEqual(['Nobody is around right now.'])
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await drawn(ui)).toBe('board')
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  const asked = server.sent.length
+  await clock.advance(60_000)
+  expect(server.sent.length).toBe(asked)
+
+  // Again, and this time someone comes: the game starts, and the wait is
+  // forgotten however long it then lasts.
+  await click('set:mode:online')
+  await clock.advance(6000)
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBeNull()
+  expect(await pressable(ui)).toBe(9)
+  await clock.advance(120_000)
+  expect(await pressable(ui)).toBe(9)
+  expect(toasts.length).toBe(1)
+
+  // A click on `online` while online asks for nothing more.
+  const before = server.sent.filter(request => request.method === 'POST').length
+  await click('set:mode:online')
+  expect(server.sent.filter(request => request.method === 'POST').length).toBe(before)
+
+  // `bot` gives the seat up and brings the bot's board back.
+  await click('set:mode:bot')
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await drawn(ui)).toBe('board')
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  await ui.unmount()
+})
+
+test('a server that does not answer the click is said so, and the bot stays', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await $.command.run(BRB)
+
+  server.instead.status = 0
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  expect(toasts).toEqual(['The game server did not answer. Try again in a moment.'])
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level'])
   await ui.unmount()
 })

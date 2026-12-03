@@ -29,6 +29,14 @@ const session = atom({ plugin: 'brbbit', key: 'session' } as const, null, {
 // starts the count over.
 let moves = 0
 
+// Whether the mod can reach a game server. The engine is told with every
+// request, and offers a game against someone far away only where it can.
+let canGoOnline = false
+
+export function setOnline(can: boolean) {
+  canGoOnline = can
+}
+
 function seed() {
   return Math.floor(Math.random() * 0x1_0000_0000)
 }
@@ -59,7 +67,12 @@ async function profileKept($: EngineInterface) {
  */
 async function request($: EngineInterface, body: { [key: string]: Json }, from: Game | null) {
   const kept = await profileKept($)
-  const step = await ask<Step>($, { ...body, profile: kept.value, seed: seed() })
+  const step = await ask<Step>($, {
+    ...body,
+    profile: kept.value,
+    seed: seed(),
+    online: canGoOnline,
+  })
   const landed = { is: false }
 
   await update($, session, now => {

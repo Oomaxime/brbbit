@@ -1,6 +1,6 @@
 {
   "name": "brbbit",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A quick game in the band above the prompt, to play while Claude works.",
   "author": {
     "name": "The BRBbit contributors"
@@ -13,5 +13,13 @@
     "tic-tac-toe",
     "fun"
   ],
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "server": {
+      "type": "string",
+      "title": "Game server",
+      "description": "The address of the server that keeps games played against someone else. It is asked nothing until you click online, or type /brb invite or /brb join. Empty this to play against the bot only: BRBbit then cannot reach the network.",
+      "default": "https://server-production-790ab71d.up.railway.app"
+    }
+  }
 }

@@ -1,0 +1,324 @@
+// The mod's side of a room: a game against someone far away.
+//
+// A server keeps the room and is the referee (crates/brbbit-server). This is
+// the one file of the mod that reaches the network, and all it ever sends is
+// a room's code, the seat's key and a move. Nothing of the session goes with
+// them: the mod is never handed the conversation, so it has none to send.
+//
+// What the server answers is not drawn. It is handed to the engine, which
+// refuses what the rules could not have produced and writes the view itself
+// (crates/brbbit-core/src/room.rs). A server that has gone wrong can show a
+// position the rules allow, and no words of its own.
+//
+// Function declarations throughout: Claude Code follows `$` out of the hooks
+// module only into those.
+
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
+
+import type { Json, Seated } from '../types'
+import { ask } from './engine'
+import type { MatchView } from './protocol'
+
+/** The seat this session holds in a room, and what the board shows of it. */
+export type Seat = {
+  /** The server that keeps the room. */
+  server: string
+  code: string
+  /** What lets this session, and no other, play for the seat. */
+  key: string
+  /** What the server last said of the room, as it came. */
+  said: Json
+  view: MatchView
+}
+
+/** How asking the server went. */
+export type Outcome =
+  | { ok: true; code: string }
+  | { ok: false; why: 'missing' | 'full' | 'busy' | 'unreachable' }
+
+const seat = atom({ plugin: 'brbbit', key: 'room' } as const, null, { shape: 'room-1' })
+
+/** How often the room is asked about, while it is held. */
+const LOOK_EVERY_MS = 1500
+/** How far that stretches while the server does not answer, or says to slow down. */
+const LOOK_AT_MOST_MS = 12_000
+/** How long an opponent is waited for before the person is given back to the bot. */
+const SEEK_FOR_MS = 30_000
+/** How long the server is given to answer. */
+const PATIENCE_MS = 8000
+/** No answer about a room is longer than a few hundred bytes. */
+const LONGEST_ANSWER = 16_384
+
+const CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/
+const KEY = /^[0-9a-f]{32}$/
+
+// Which watch is the live one. A module variable: a reload starts it over,
+// and `watchRoom` starts a new watch, which the old one's waits then find.
+let watch = 0
+// How long the room held has been waiting for an opponent, of all the looks
+// that found it so.
+let sought = 0
+
+/** A room's code as a person may have typed it, or null where it is not one. */
+export function codeFrom(typed: string) {
+  const code = typed.trim().toUpperCase()
+
+  return CODE.test(code) ? code : null
+}
+
+/**
+ * The server's address as the options give it, or null where it is unset or
+ * not one to send a key to: the key is all that keeps a seat, so it travels
+ * over https, or over http to this machine alone, where someone tries their
+ * own server.
+ */
+export function serverFrom(option: unknown) {
+  const address = typeof option === 'string' ? option.trim().replace(/\/+$/, '') : ''
+  const isSafe =
+    /^https:\/\/[^\s/?#@]+$/.test(address) ||
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(address)
+
+  return isSafe ? address : null
+}
+
+/**
+ * The seat held, or null. Read while a hook draws, it subscribes the drawing:
+ * the board redraws when the room changes.
+ */
+export async function roomIn($: EngineInterface): Promise<Seat | null> {
+  return (await read($, seat)) as unknown as Seat | null
+}
+
+/** One request to the server. A status of 0 stands for no answer at all. */
+async function send(
+  $: EngineInterface,
+  server: string,
+  method: string,
+  path: string,
+  key: string | null,
+  body: Json | null,
+) {
+  const headers: Record<string, string> = {}
+  if (key !== null) {
+    headers.authorization = `Bearer ${key}`
+  }
+  if (body !== null) {
+    headers['content-type'] = 'application/json'
+  }
+
+  const response = await $.http
+    .fetch(`${server}${path}`, {
+      method,
+      headers,
+      ...(body === null ? {} : { body: JSON.stringify(body) }),
+      timeoutMs: PATIENCE_MS,
+      // The server answers where it is asked. One that sends the key
+      // elsewhere is not followed.
+      redirect: 'manual',
+    })
+    .catch(() => null)
+
+  if (response === null || response.text.length > LONGEST_ANSWER) {
+    return { status: 0, answer: null }
+  }
+  try {
+    return { status: response.status, answer: JSON.parse(response.text || 'null') as Json }
+  } catch {
+    return { status: response.status, answer: null }
+  }
+}
+
+function fieldOf(answer: Json, name: string): Json {
+  return typeof answer === 'object' && answer !== null && !Array.isArray(answer)
+    ? (answer[name] ?? null)
+    : null
+}
+
+/**
+ * Keeps what the server said of the room, once the engine has made a view of
+ * it. What the engine refuses is dropped, and the board stays as it was.
+ * `isNew` seats this session in the room; otherwise the answer is kept only
+ * while the session still holds that seat.
+ */
+async function take(
+  $: EngineInterface,
+  held: Omit<Seat, 'said' | 'view'>,
+  said: Json,
+  isNew: boolean,
+) {
+  if (fieldOf(said, 'room') !== held.code) {
+    return false
+  }
+  const drawn = await ask<{ view: MatchView }>($, { op: 'watch', snapshot: said }).catch(
+    () => null,
+  )
+  if (drawn === null) {
+    return false
+  }
+
+  await update($, seat, now => {
+    const current = now as unknown as Seat | null
+    const isStillHeld = current !== null && current.code === held.code && current.key === held.key
+
+    return isNew || isStillHeld
+      ? ({ ...held, said, view: drawn.view } as unknown as Seated)
+      : now
+  })
+
+  return true
+}
+
+/** Takes a seat from what the server answered to opening or joining a room. */
+async function sit($: EngineInterface, server: string, answer: Json): Promise<Outcome> {
+  const key = fieldOf(answer, 'key')
+  const said = fieldOf(answer, 'snapshot')
+  const code = fieldOf(said, 'room')
+
+  if (typeof key !== 'string' || !KEY.test(key) || typeof code !== 'string' || !CODE.test(code)) {
+    return { ok: false, why: 'unreachable' }
+  }
+  if (!(await take($, { server, code, key }, said, true))) {
+    return { ok: false, why: 'unreachable' }
+  }
+  watchRoom($)
+
+  return { ok: true, code }
+}
+
+function refusalOf(status: number): Outcome {
+  if (status === 404) {
+    return { ok: false, why: 'missing' }
+  }
+  if (status === 409) {
+    return { ok: false, why: 'full' }
+  }
+
+  return { ok: false, why: status === 429 || status === 503 ? 'busy' : 'unreachable' }
+}
+
+/** Opens a room on `server` and seats this session in it. */
+export async function openRoom($: EngineInterface, server: string): Promise<Outcome> {
+  await leaveRoom($)
+  const { status, answer } = await send($, server, 'POST', '/v1/rooms', null, null)
+
+  return status === 201 ? sit($, server, answer) : refusalOf(status)
+}
+
+/**
+ * Seats this session across from anyone: whoever is waiting for an opponent,
+ * or nobody yet. The wait is not for ever (`SEEK_FOR_MS`).
+ */
+export async function meetOpponent($: EngineInterface, server: string): Promise<Outcome> {
+  await leaveRoom($)
+  const { status, answer } = await send($, server, 'POST', '/v1/seats', null, null)
+
+  return status === 201 ? sit($, server, answer) : refusalOf(status)
+}
+
+/** Seats this session in the room of this code. */
+export async function joinRoom($: EngineInterface, server: string, code: string): Promise<Outcome> {
+  await leaveRoom($)
+  const { status, answer } = await send($, server, 'POST', `/v1/rooms/${code}/seats`, null, null)
+
+  return status === 201 ? sit($, server, answer) : refusalOf(status)
+}
+
+/** Plays the cell of this index, where the view says a press plays it. */
+export async function pressInRoom($: EngineInterface, index: number) {
+  const held = await roomIn($)
+  const action = held?.view.board.cells[index]?.action
+
+  if (held === null || action === undefined || action === null) {
+    return
+  }
+  const { status, answer } = await send(
+    $,
+    held.server,
+    'POST',
+    `/v1/rooms/${held.code}/moves`,
+    held.key,
+    { action },
+  )
+  // A move the server refuses changes nothing: the next look says where the
+  // room stands.
+  if (status === 200) {
+    await take($, held, fieldOf(answer, 'snapshot'), false)
+  }
+}
+
+/** Gives the seat up, and tells the server so that the other is not left waiting. */
+export async function leaveRoom($: EngineInterface) {
+  const held = await roomIn($)
+
+  if (held === null) {
+    return
+  }
+  watch += 1
+  await update($, seat, () => null)
+  // Told once and not insisted on: a server that does not hear it finds the
+  // seat quiet soon enough.
+  await send($, held.server, 'DELETE', `/v1/rooms/${held.code}/seat`, held.key, null)
+}
+
+/**
+ * Asks about the room now and then for as long as the seat is held: that is
+ * how the other's moves arrive, and how the server knows this seat is still
+ * there. Runs when a seat is taken and at each start, as a reload loses the
+ * waits.
+ */
+export function watchRoom($: EngineInterface) {
+  watch += 1
+  sought = 0
+  lookLater($, watch, LOOK_EVERY_MS)
+}
+
+function lookLater($: EngineInterface, mine: number, wait: number) {
+  $.clock.after(wait, () => {
+    void look($, mine, wait).catch(() => undefined)
+  })
+}
+
+async function look($: EngineInterface, mine: number, waited: number) {
+  const held = await roomIn($)
+
+  if (mine !== watch || held === null) {
+    return
+  }
+  const { status, answer } = await send($, held.server, 'GET', `/v1/rooms/${held.code}`, held.key, null)
+  if (mine !== watch) {
+    return
+  }
+
+  if (status === 404 || status === 401) {
+    // The room is gone: dropped for being idle, or the server started again.
+    await update($, seat, now => {
+      const current = now as unknown as Seat | null
+
+      return current !== null && current.key === held.key ? null : now
+    })
+    $.ui.toast('The room has closed.')
+
+    return
+  }
+  if (status === 200) {
+    const said = fieldOf(answer, 'snapshot')
+    await take($, held, said, false)
+
+    // A room opened for anyone, and nobody in it yet: there may be nobody
+    // around. After a while the seat is given up, and the person told.
+    const isSeeking = fieldOf(said, 'isPublic') === true && fieldOf(said, 'isFull') === false
+    sought = isSeeking ? sought + waited : 0
+    if (sought >= SEEK_FOR_MS) {
+      await leaveRoom($)
+      $.ui.toast('Nobody is around right now.')
+
+      return
+    }
+    lookLater($, mine, LOOK_EVERY_MS)
+
+    return
+  }
+  // No answer, or told to slow down: ask again, less and less often.
+  lookLater($, mine, Math.min(waited * 2, LOOK_AT_MOST_MS))
+}

@@ -7,10 +7,11 @@
 // loads it, `./session.ts` talks to it), so a new game needs no change here.
 //
 // Nothing opens by itself. While Claude works, one compact line in the band
-// offers a game: a button drawn as Claude Code draws its own, `[ … play ]`,
-// holding BRBbit's frog as Claude Code's header holds its own mark. It comes
-// with the turn and goes with it, as the spinner does, so the prompt moves
-// once and not twice. Pressed, it gives its place to the board.
+// offers a game: `[ play ]`, a button drawn as Claude Code draws its own and
+// in the grey of its hints, so that it passes unnoticed by anyone but the
+// person at the keyboard. It comes with the turn and goes with it, as the
+// spinner does, so the prompt moves once and not twice. Pressed, it gives its
+// place to the board.
 //
 // The board is for that turn: it steps aside when Claude hands the turn back,
 // the game keeping its place, and the button brings it back at the next.
@@ -20,6 +21,13 @@
 // Why the band: it is the one place by the prompt that takes keys. The room
 // beside the prompt takes clicks alone, and the status line under it takes
 // nothing.
+//
+// A game against someone else is played in a room that a server keeps
+// (`./room.ts`). The word `online` beside the board finds an opponent, anyone
+// who pressed it too; `/brb invite` opens a room and says its code, and
+// `/brb join` with the code takes the other seat. Such a board is not for a
+// turn: it stays until `bot` is pressed or `/brb` closes it, and either gives
+// the seat up.
 //
 // The mod is never handed a prompt, an answer or a tool call. To know that
 // Claude is working it hears `session.state`, which says busy, waiting or
@@ -41,7 +49,19 @@ import type { CommandRunInput, EngineInterface, Register } from 'claude-code'
 import { drawButtons } from './buttons'
 import { ask } from './engine'
 import { sizeOf } from './layout'
-import { EYE, FROG, PLAY_COLUMNS, SKIN, WORD, partsOf } from './offer'
+import { PLAY_COLUMNS, WORD } from './offer'
+import {
+  codeFrom,
+  joinRoom,
+  leaveRoom,
+  meetOpponent,
+  openRoom,
+  pressInRoom,
+  roomIn,
+  serverFrom,
+  watchRoom,
+} from './room'
+import type { Outcome } from './room'
 import {
   chooseOption,
   forgetMoves,
@@ -50,6 +70,7 @@ import {
   openGame,
   pressCell,
   rearm,
+  setOnline,
 } from './session'
 
 // The board shows for either of two reasons: it was opened to stay, or it was
@@ -67,6 +88,8 @@ let isIdle = true
  * is told, and nothing else here is.
  */
 let isTurnRunning = false
+/** The server rooms are kept on, from the mod's options; null where none is set. */
+let server: string | null = null
 
 /** Makes sure there is a game to show: the one in progress, or a new one. */
 const readyGame = async ($: EngineInterface) => {
@@ -82,15 +105,63 @@ const readyGame = async ($: EngineInterface) => {
 /**
  * Whether the board is on screen, given whether a turn is running: opened to
  * stay it always is; opened for a turn, only while one runs. With nothing but
- * a background agent at work, the prompt is the person's again.
+ * a background agent at work, the prompt is the person's again. A seat in a
+ * room keeps the board up for as long as it is held, and no longer: when the
+ * room closes, the board goes with it.
  */
 const isOnScreen = async ($: EngineInterface, isWorking: boolean) =>
-  (await read($, isOpenedByHand)) || (isWorking && (await read($, isOpenForTurn)))
+  (await read($, isOpenedByHand)) ||
+  (isWorking && (await read($, isOpenForTurn))) ||
+  (await roomIn($)) !== null
 
-/** Takes the board off the screen, whichever way it came to be there. */
+/**
+ * Takes the board off the screen, whichever way it came to be there. A seat
+ * in a room is given up with it: nobody is left waiting for a move from a
+ * board that is closed.
+ */
 const close = async ($: EngineInterface) => {
   await update($, isOpenedByHand, () => false)
   await update($, isOpenForTurn, () => false)
+  await leaveRoom($)
+}
+
+/** What the person is told of how taking a seat went. */
+const sayOf = (outcome: Outcome, code: string | null) => {
+  if (outcome.ok) {
+    return code === null
+      ? `Room ${outcome.code} is open. Your friend types: /brb join ${outcome.code}`
+      : `You are in room ${outcome.code}. /brb leaves it.`
+  }
+  if (outcome.why === 'missing') {
+    return `There is no room ${code ?? ''}. Check the code with your friend.`
+  }
+  if (outcome.why === 'full') {
+    return `Room ${code ?? ''} is full.`
+  }
+
+  return outcome.why === 'busy'
+    ? 'The game server is busy. Try again in a moment.'
+    : 'The game server did not answer. Try again in a moment.'
+}
+
+/** `/brb invite` and `/brb join`: a seat in a room, and the board with it. */
+const playWithFriend = async ($: EngineInterface, typed: string | null) => {
+  if (server === null) {
+    return "Playing with a friend needs a game server, and none is set in BRBbit's options."
+  }
+  const code = typed === null ? null : codeFrom(typed)
+  if (typed !== null && code === null) {
+    return "A room's code is six letters and digits, like K7QF2M."
+  }
+
+  const outcome = code === null ? await openRoom($, server) : await joinRoom($, server, code)
+  if (outcome.ok) {
+    // The seat is what keeps the board up from here.
+    await update($, isOpenForTurn, () => false)
+    await update($, isOpenedByHand, () => false)
+  }
+
+  return sayOf(outcome, code)
 }
 
 /** The button: brings the game back where it was left, or starts one. */
@@ -124,13 +195,22 @@ const runCommand = async ($: EngineInterface, e: CommandRunInput) => {
     )
   }
 
+  const [verb, typed] = asked.split(/\s+/)
+  if (verb === 'invite' && typed === undefined) {
+    return say(await playWithFriend($, null))
+  }
+  if (verb === 'join') {
+    return say(await playWithFriend($, typed ?? ''))
+  }
+
   if (await isOnScreen($, isTurnRunning)) {
     await close($)
 
     return say('BRBbit is closed.')
   }
 
-  // Opened with the command, it is a new game.
+  // Opened with the command, it is a new game, against the bot.
+  await leaveRoom($)
   await openGame($)
   await update($, isOpenedByHand, () => true)
 
@@ -153,19 +233,41 @@ const act = async ($: EngineInterface, id: string) => {
   if (id === 'play') {
     await openFromButton($)
   } else if (kind === 'cell' && first !== undefined) {
-    await pressCell($, Number(first))
+    // In a room the move is the server's to allow; otherwise the engine's.
+    if ((await roomIn($)) !== null) {
+      await pressInRoom($, Number(first))
+    } else {
+      await pressCell($, Number(first))
+    }
+  } else if (id === 'set:mode:online') {
+    // Not the engine's to arrange: the mod finds a room, and the engine
+    // draws what the server says of it.
+    if (server !== null && (await roomIn($)) === null) {
+      const outcome = await meetOpponent($, server)
+      if (!outcome.ok) {
+        $.ui.toast(sayOf(outcome, null))
+      }
+    }
+  } else if (id === 'set:mode:bot' && (await roomIn($)) !== null) {
+    // Back to the bot: the seat is given up, and the board stays.
+    await leaveRoom($)
+    await readyGame($)
+    await update($, isOpenedByHand, () => true)
   } else if (kind === 'set' && first !== undefined && second !== undefined) {
     await chooseOption($, first, second)
   }
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  server = serverFrom(options.server)
+  setOnline(server !== null)
+
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'brb',
       aliases: ['brbbit'],
       description: 'A quick game above the prompt while Claude works: open or close it',
-      argumentHint: '[on|off]',
+      argumentHint: '[on|off|invite|join CODE]',
       // Typed while Claude works, it runs at once: that is when the game is for.
       immediate: true,
     })
@@ -180,6 +282,10 @@ export const register: Register = on => {
     // fails where it is asked for.
     await ask($, { op: 'games' }).catch(() => undefined)
     await rearm($)
+    // A seat held before a reload is still held: go on asking about its room.
+    if ((await roomIn($)) !== null) {
+      watchRoom($)
+    }
 
     return next(e)
   })
@@ -207,10 +313,11 @@ export const register: Register = on => {
       if (wasIdle) {
         forgetMoves()
       }
-    } else if (await read($, isOffered)) {
+    } else if ((await read($, isOffered)) && (await roomIn($)) === null) {
       // Claude has handed everything back: the board steps aside, the game
       // stays. That is worth a word only to someone who was in the middle of
-      // one. With the button taken away, the board is the person's to close.
+      // one. With the button taken away, the board is the person's to close,
+      // and so is a board with a friend at the other end of it.
       //
       // Whether the turn was still running a moment ago is not asked: the
       // band may have heard of its end before this hook did.
@@ -227,7 +334,9 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const now = await gameIn($)
+    // What the board shows: the room this session has a seat in, else the
+    // game against the bot.
+    const now = (await roomIn($)) ?? (await gameIn($))
     isTurnRunning = e.props.isWorking
 
     // A survey has the band while it asks; the game waits behind it.
@@ -241,7 +350,7 @@ export const register: Register = on => {
         return next(e)
       }
 
-      // Drawn by the mod where it can be, the frog blinks.
+      // Drawn by the mod where it can be: it is then grey to the brackets.
       const canDraw = e.surface === 'terminal' || e.surface === 'desktop'
       if (canDraw && e.props.bodyColumns >= PLAY_COLUMNS) {
         const { Client } = $.ui.resolve(e)
@@ -249,21 +358,13 @@ export const register: Register = on => {
         return <Client key="play" module="./play.tsx" props={null} width={PLAY_COLUMNS} height={1} />
       }
 
-      // Elsewhere it is Claude Code's own button, drawn as the surface
-      // draws one: between brackets in a terminal.
-      const { Button, Text } = $.ui.resolve(e)
-      const [left, head, right] = partsOf(FROG)
+      // Elsewhere it is Claude Code's own button, dim until the pointer or
+      // the focus is on it, drawn as the surface draws one.
+      const { Button } = $.ui.resolve(e)
 
       return (
-        <Button key="play" label="Play a game" onPress={() => openFromButton($)}>
-          <Text color={SKIN} backgroundColor={EYE}>
-            {left}
-          </Text>
-          <Text color={SKIN}>{head}</Text>
-          <Text color={SKIN} backgroundColor={EYE}>
-            {right}
-          </Text>
-          {` ${WORD}`}
+        <Button key="play" label="Play a game" dimColor onPress={() => openFromButton($)}>
+          {WORD}
         </Button>
       )
     }
