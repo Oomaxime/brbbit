@@ -19,6 +19,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Json, Seated } from '../types'
 import { ask } from './engine'
 import type { MatchView } from './protocol'
+import { showBot } from './shown'
 
 /** The seat this session holds in a room, and what the board shows of it. */
 export type Seat = {
@@ -409,6 +410,21 @@ async function look($: EngineInterface, mine: number, waited: number) {
   }
   if (status === 200) {
     const said = fieldOf(answer, 'snapshot')
+
+    // The other gave their seat up, and will not be back in it: there is
+    // nobody to wait for. The bot's board takes the room's place, unless
+    // Claude is done and this board was only waiting for the game to end.
+    if (fieldOf(said, 'isOtherGone') === true) {
+      const wasLastGame = await read($, isLastGame)
+
+      await leaveRoom($)
+      if (!wasLastGame) {
+        await showBot($)
+      }
+      $.ui.toast('Your opponent has left.')
+
+      return
+    }
     await take($, held, said, false)
 
     // A room opened for anyone, and nobody in it yet: there may be nobody
@@ -422,8 +438,8 @@ async function look($: EngineInterface, mine: number, waited: number) {
       return
     }
 
-    // An opponent met by chance who has gone is not waited for: a stranger
-    // owes nobody a game. A friend may come back, and is waited for.
+    // An opponent met by chance who has gone quiet is not waited for long: a
+    // stranger owes nobody a game. A friend may come back, and is waited for.
     const isAlone =
       fieldOf(said, 'isPublic') === true &&
       fieldOf(said, 'isFull') === true &&

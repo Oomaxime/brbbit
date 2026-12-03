@@ -706,6 +706,8 @@ type Kept = {
   isOtherAway: boolean
   /** Opened for anyone, by someone who asked for an opponent. */
   isPublic?: boolean
+  /** The other seat was given up. */
+  isOtherGone?: boolean
 }
 
 /**
@@ -731,6 +733,7 @@ const gameServer = (on: On) => {
       isFull: room.keys.length === 2,
       isPublic: room.isPublic === true,
       isOtherAway: room.isOtherAway,
+      isOtherGone: room.isOtherGone === true,
       state: { marks: room.marks, toMove: room.toMove, winner: room.winner },
     }
 
@@ -1503,5 +1506,67 @@ test('a board opened while Claude rests is not closed by the end of a game', WIT
   expect(await drawn(ui)).toBe('board')
   expect(await marksOn(ui)).toBe('.........')
   expect(server.sent.some(request => request.method === 'DELETE')).toBe(false)
+  await ui.unmount()
+})
+
+test('when the other gives their seat up, the bot takes their place at once', WITH_SERVER, async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  const server = gameServer(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
+  const chosen = async () =>
+    (await viewOf(ui)).settings.map(setting => setting.options.find(option => option.isChosen)?.id)
+  const leaves = (code: string) => {
+    const room = server.rooms.get(code)
+    if (room !== undefined) {
+      room.isOtherAway = true
+      room.isOtherGone = true
+    }
+  }
+
+  // An opponent met by chance. Their game ends, their Claude is done, and
+  // their board steps aside: they have left for good.
+  await $.session.state({ status: 'busy' })
+  await ui.pointer(PRESS)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  server.finish('PQRSTU', 0)
+  await clock.advance(1500)
+  expect(await noteOn(ui)).toBe('You win')
+  leaves('PQRSTU')
+  await clock.advance(1500)
+
+  // Nothing is waited for: the person is told, the seat is given up, and
+  // the board is the bot's, at once.
+  expect(toasts).toEqual(['Your opponent has left.'])
+  expect(server.sent.at(-1)).toMatchObject({ method: 'DELETE', key: KEYS[0] })
+  expect(await drawn(ui)).toBe('board')
+  expect(await chosen()).toEqual(['bot', 'medium'])
+  expect(await marksOn(ui)).toBe('.........')
+
+  // The same with a friend, and in the middle of a game.
+  await brb($, 'invite')
+  server.join('K7QF2M')
+  await clock.advance(1500)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  leaves('K7QF2M')
+  await clock.advance(1500)
+  expect(toasts.length).toBe(2)
+  expect(await chosen()).toEqual(['bot', 'medium'])
+
+  // With Claude done, the board was only waiting for the game to end: when
+  // the other leaves first, it steps aside, and no bot's board comes up.
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:mode:online')) })
+  server.join('PQRSTU')
+  await clock.advance(1500)
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBe('board')
+  leaves('PQRSTU')
+  await clock.advance(1500)
+  expect(await drawn(ui)).toBeUndefined()
+  expect(toasts.length).toBe(3)
   await ui.unmount()
 })

@@ -65,6 +65,7 @@ import {
   watchRoom,
 } from './room'
 import type { Outcome } from './room'
+import { readyGame, showBot } from './shown'
 import {
   chooseOption,
   forgetMoves,
@@ -77,7 +78,8 @@ import {
 } from './session'
 
 // The board shows for either of two reasons: it was opened to stay, or it was
-// opened for the turn that is running.
+// opened for the turn that is running. A seat in a room is a third, and is
+// the room's own to say (`./room.ts`).
 const isOpenedByHand = atom({ plugin: 'brbbit', key: 'isOpenedByHand' } as const, false)
 const isOpenForTurn = atom({ plugin: 'brbbit', key: 'isOpenForTurn' } as const, false)
 /** Whether the game is offered at all; `/brb on` and `off` set it. */
@@ -93,17 +95,6 @@ let isIdle = true
 let isTurnRunning = false
 /** The server rooms are kept on, from the mod's options; null where none is set. */
 let server: string | null = null
-
-/** Makes sure there is a game to show: the one in progress, or a new one. */
-const readyGame = async ($: EngineInterface) => {
-  const now = await gameIn($)
-
-  if (now === null || now.view.isOver) {
-    await openGame($)
-  } else {
-    await rearm($)
-  }
-}
 
 /**
  * Whether the board is on screen, given whether a turn is running: opened to
@@ -259,8 +250,7 @@ const act = async ($: EngineInterface, id: string) => {
   } else if (id === 'set:mode:bot' && (await roomIn($)) !== null) {
     // Back to the bot: the seat is given up, and the board stays.
     await leaveRoom($)
-    await readyGame($)
-    await update($, isOpenedByHand, () => true)
+    await showBot($)
   } else if (kind === 'set' && first !== undefined && second !== undefined) {
     await chooseOption($, first, second)
   }

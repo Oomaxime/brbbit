@@ -76,7 +76,7 @@ hands with every game.
 
 A game against someone is never cut short. When Claude is done the board
 stays until the game being played is over, shows who won, and steps aside
-then.
+then. When the other player leaves, you are given back to the bot at once.
 
 Online or with a friend, a game server keeps the room and checks every move.
 BRBbit comes set to the project's own, and asks it nothing until you click

@@ -89,6 +89,10 @@ pub struct Snapshot {
     pub is_public: bool,
     /// Whether the server has stopped hearing from the other seat.
     pub is_other_away: bool,
+    /// Whether the other seat was given up: whoever held it said they were
+    /// leaving, and will not be back in it.
+    #[serde(default)]
+    pub is_other_gone: bool,
 }
 
 fn rules_of(id: &str) -> Result<&'static dyn DynGame, String> {
@@ -190,9 +194,16 @@ impl Room {
         Ok(())
     }
 
-    /// Where the room stands, as `seat` is told. `code` is the room's, and
-    /// `is_other_away` what the server makes of the other seat's silence.
-    pub fn snapshot(&self, code: &str, seat: Player, is_other_away: bool) -> Snapshot {
+    /// Where the room stands, as `seat` is told. `code` is the room's,
+    /// `is_other_away` what the server makes of the other seat's silence, and
+    /// `is_other_gone` whether that seat was given up.
+    pub fn snapshot(
+        &self,
+        code: &str,
+        seat: Player,
+        is_other_away: bool,
+        is_other_gone: bool,
+    ) -> Snapshot {
         Snapshot {
             room: code.to_owned(),
             game: self.game.clone(),
@@ -202,6 +213,7 @@ impl Room {
             is_full: self.is_full().unwrap_or(false),
             is_public: self.is_public,
             is_other_away,
+            is_other_gone,
         }
     }
 }
@@ -253,6 +265,7 @@ pub fn watch(snapshot: &Snapshot) -> Result<MatchView, String> {
         Status::Won { winner } if winner == snapshot.seat => Some(strong("You win")),
         Status::Won { .. } => Some(strong("You lose")),
         Status::Draw => Some(strong(&view.caption)),
+        Status::Playing { .. } if snapshot.is_other_gone => Some(quiet("They have left".into())),
         Status::Playing { .. } if snapshot.is_other_away => Some(quiet("They are away".into())),
         // The board says when the move is yours: its cells answer the pointer.
         Status::Playing { .. } if is_my_move => None,
@@ -297,7 +310,7 @@ mod tests {
     }
 
     fn seen(room: &Room, seat: Player) -> MatchView {
-        watch(&room.snapshot(CODE, seat, false)).unwrap()
+        watch(&room.snapshot(CODE, seat, false, false)).unwrap()
     }
 
     fn glyphs(view: &MatchView) -> String {
@@ -408,9 +421,12 @@ mod tests {
         // Both see the same board.
         assert_eq!(glyphs(&mine), glyphs(&theirs));
 
-        // A seat the server no longer hears from is said to be away.
-        let alone = watch(&room.snapshot(CODE, 0, true)).unwrap();
+        // A seat the server no longer hears from is said to be away, and one
+        // that was given up to have left.
+        let alone = watch(&room.snapshot(CODE, 0, true, false)).unwrap();
         assert_eq!(text(&alone), Some("They are away"));
+        let left = watch(&room.snapshot(CODE, 0, true, true)).unwrap();
+        assert_eq!(text(&left), Some("They have left"));
     }
 
     #[test]
@@ -447,7 +463,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_the_rules_could_not_have_produced_is_refused() {
-        let good = played(&[4]).snapshot(CODE, 0, false);
+        let good = played(&[4]).snapshot(CODE, 0, false, false);
         assert!(watch(&good).is_ok());
 
         let with = |change: &dyn Fn(&mut Snapshot)| {
@@ -470,13 +486,14 @@ mod tests {
 
     #[test]
     fn a_snapshot_reads_as_the_wire_has_it() {
-        let snapshot = full().snapshot(CODE, 1, false);
+        let snapshot = full().snapshot(CODE, 1, false, false);
         let wire = serde_json::to_value(&snapshot).unwrap();
         assert_eq!(wire["room"], CODE);
         assert_eq!(wire["game"], "tictactoe");
         assert_eq!(wire["seat"], 1);
         assert_eq!(wire["isFull"], true);
         assert_eq!(wire["isOtherAway"], false);
+        assert_eq!(wire["isOtherGone"], false);
         assert_eq!(serde_json::from_value::<Snapshot>(wire).unwrap(), snapshot);
     }
 
@@ -492,9 +509,11 @@ mod tests {
         room.join().unwrap();
         assert_eq!(pressable(&seen(&room, 0)), 9);
         // What an older server says, with no word on it, is a friend's room.
-        let mut wire = serde_json::to_value(room.snapshot(CODE, 0, false)).unwrap();
+        let mut wire = serde_json::to_value(room.snapshot(CODE, 0, false, false)).unwrap();
         wire.as_object_mut().unwrap().remove("isPublic");
-        assert!(!serde_json::from_value::<Snapshot>(wire).unwrap().is_public);
+        wire.as_object_mut().unwrap().remove("isOtherGone");
+        let read = serde_json::from_value::<Snapshot>(wire).unwrap();
+        assert!(!read.is_public && !read.is_other_gone);
     }
 
     #[test]
