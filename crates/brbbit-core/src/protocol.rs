@@ -5,6 +5,10 @@
 //! answers the match and the profile to store, the view to draw and what to
 //! wait for next (see [`crate::session`]).
 //!
+//! A game played against someone far apart is kept by a server, not by the
+//! host: the host hands over what the server told it and gets the view to
+//! draw (see [`crate::room`]).
+//!
 //! Every reply is an object with `ok`. A refused request (an illegal move, a
 //! state the rules could not have produced, an unknown game) answers
 //! `{"ok":false,"error":"..."}` and never panics, so a host can pass on what
@@ -14,6 +18,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::games;
+use crate::room::{self, Snapshot};
 use crate::session::{self, Effect, Match, Profile, Step};
 
 #[derive(Deserialize)]
@@ -66,6 +71,9 @@ enum Request {
         #[serde(default)]
         seed: u64,
     },
+    /// What a server said of a room, as it came: the reply is the view to
+    /// draw for it, or a refusal where the rules could not have produced it.
+    Watch { snapshot: Snapshot },
 }
 
 pub fn handle(request: &str) -> String {
@@ -84,6 +92,10 @@ fn answer(request: &str) -> Result<Value, String> {
         Request::Games => {
             let list: Vec<_> = games::ALL.iter().map(|game| game.info()).collect();
             return Ok(json!({ "ok": true, "games": list }));
+        }
+        Request::Watch { snapshot } => {
+            let view = room::watch(&snapshot)?;
+            return Ok(json!({ "ok": true, "view": view }));
         }
         Request::Open {
             last,
@@ -190,6 +202,32 @@ mod tests {
             ask(json!({ "op": "open", "last": harder["match"], "profile": harder["profile"] }));
         assert_eq!(next["match"]["first"], 1);
         assert_eq!(next["profile"]["level"], "hard");
+    }
+
+    #[test]
+    fn a_room_is_drawn_from_what_its_server_said() {
+        let said = json!({
+            "room": "K7QF2M", "game": "tictactoe", "seat": 1, "revision": 3,
+            "isFull": true, "isOtherAway": false,
+            "state": { "marks": [[4], []], "toMove": 1, "winner": null },
+        });
+        let reply = ask(json!({ "op": "watch", "snapshot": said }));
+        assert_eq!(reply["ok"], true);
+        assert_eq!(reply["view"]["board"]["cells"][4]["glyph"], "X");
+        assert_eq!(
+            reply["view"]["board"]["cells"][0]["action"],
+            json!({ "cell": 0 })
+        );
+        assert_eq!(reply["view"]["settings"], json!([]));
+
+        // What no game leads to is refused, and nothing panics.
+        let mut wrong = said.clone();
+        wrong["state"]["marks"] = json!([[4, 4], []]);
+        assert_eq!(
+            ask(json!({ "op": "watch", "snapshot": wrong }))["ok"],
+            false
+        );
+        assert_eq!(ask(json!({ "op": "watch", "snapshot": {} }))["ok"], false);
     }
 
     #[test]

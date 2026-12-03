@@ -1,0 +1,444 @@
+//! The rooms the server holds, and who may do what in them.
+//!
+//! The rules of a room are the engine's ([`brbbit_core::room`]). What is kept
+//! here is what only a server has: the key that opens each seat, when each
+//! seat was last heard from, and how many rooms there may be.
+//!
+//! Nothing here reads a clock or draws a number: both are handed in, so a
+//! test says what time it is and what is drawn.
+
+use std::collections::HashMap;
+
+use brbbit_core::game::Player;
+use brbbit_core::room::{self, Room, Snapshot};
+use serde_json::Value;
+
+/// How much the server will hold, and for how long.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// How many rooms at once. A room is a few hundred bytes: this is a
+    /// ceiling on what a flood can make the server keep, not on memory.
+    pub rooms: usize,
+    /// How long a room is kept after the last word from any of its seats.
+    pub idle_ms: u64,
+    /// How long a seat may stay silent before the others are told it is away.
+    pub away_ms: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            rooms: 5_000,
+            idle_ms: 10 * 60 * 1000,
+            away_ms: 15 * 1000,
+        }
+    }
+}
+
+/// Why the server will not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// No room has this code: it never did, or it was dropped.
+    NoRoom,
+    /// The key opens no seat in the room.
+    NoSeat,
+    /// The server holds as many rooms as it will.
+    Full,
+    /// The room, or the rules of its game, will not have it.
+    Refused(String),
+}
+
+/// What someone who takes a seat is handed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entered {
+    /// The seat's key: whoever holds it plays for the seat.
+    pub key: String,
+    pub snapshot: Snapshot,
+}
+
+struct Seat {
+    key: String,
+    /// When the server last heard from the seat, in its milliseconds.
+    heard: u64,
+    has_left: bool,
+}
+
+struct Held {
+    room: Room,
+    /// One for each seat taken, in the order they were.
+    seats: Vec<Seat>,
+}
+
+impl Held {
+    fn seat_of(&self, key: &str) -> Option<usize> {
+        self.seats.iter().position(|seat| is_same(&seat.key, key))
+    }
+
+    /// Whether a seat other than `seat` has left or gone quiet.
+    fn is_other_away(&self, seat: usize, now: u64, limits: &Limits) -> bool {
+        self.seats.iter().enumerate().any(|(index, other)| {
+            index != seat && (other.has_left || now.saturating_sub(other.heard) > limits.away_ms)
+        })
+    }
+
+    fn told(&self, code: &str, seat: usize, now: u64, limits: &Limits) -> Snapshot {
+        self.room
+            .snapshot(code, seat as Player, self.is_other_away(seat, now, limits))
+    }
+}
+
+/// Compares two keys without stopping at the first byte that differs, so
+/// that how long it takes says nothing of how much of a guess was right.
+fn is_same(key: &str, other: &str) -> bool {
+    key.len() == other.len()
+        && key
+            .bytes()
+            .zip(other.bytes())
+            .fold(0, |differences, (a, b)| differences | (a ^ b))
+            == 0
+}
+
+/// A key nobody guesses: 128 bits, drawn by the caller.
+fn new_key(draw: &mut dyn FnMut() -> u64) -> String {
+    format!("{:016x}{:016x}", draw(), draw())
+}
+
+#[derive(Default)]
+pub struct Rooms {
+    held: HashMap<String, Held>,
+    limits: Limits,
+}
+
+impl Rooms {
+    pub fn new(limits: Limits) -> Rooms {
+        Rooms {
+            held: HashMap::new(),
+            limits,
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Opens a room and seats whoever asked in it.
+    pub fn open(
+        &mut self,
+        game: Option<&str>,
+        now: u64,
+        draw: &mut dyn FnMut() -> u64,
+    ) -> Result<Entered, Refusal> {
+        if self.held.len() >= self.limits.rooms {
+            return Err(Refusal::Full);
+        }
+        let room = Room::open(game, draw()).map_err(Refusal::Refused)?;
+        // A code already taken is drawn again. With far fewer rooms than
+        // codes that is rare, and a source that keeps drawing the same one is
+        // not waited on for ever.
+        let code = (0..16)
+            .map(|_| room::code(draw()))
+            .find(|code| !self.held.contains_key(code))
+            .ok_or(Refusal::Full)?;
+        let key = new_key(draw);
+        let held = Held {
+            room,
+            seats: vec![Seat {
+                key: key.clone(),
+                heard: now,
+                has_left: false,
+            }],
+        };
+        let snapshot = held.told(&code, 0, now, &self.limits);
+        self.held.insert(code, held);
+
+        Ok(Entered { key, snapshot })
+    }
+
+    /// Seats whoever asked in the room of this code.
+    pub fn join(
+        &mut self,
+        code: &str,
+        now: u64,
+        draw: &mut dyn FnMut() -> u64,
+    ) -> Result<Entered, Refusal> {
+        let limits = self.limits;
+        let held = self.held.get_mut(code).ok_or(Refusal::NoRoom)?;
+        let seat = held.room.join().map_err(Refusal::Refused)? as usize;
+        let key = new_key(draw);
+        held.seats.push(Seat {
+            key: key.clone(),
+            heard: now,
+            has_left: false,
+        });
+
+        Ok(Entered {
+            key,
+            snapshot: held.told(code, seat, now, &limits),
+        })
+    }
+
+    /// Where the room stands, for the seat `key` opens. Asking is also how a
+    /// seat says it is still there.
+    pub fn look(
+        &mut self,
+        code: &str,
+        key: &str,
+        now: u64,
+        draw: &mut dyn FnMut() -> u64,
+    ) -> Result<Snapshot, Refusal> {
+        let limits = self.limits;
+        let (held, seat) = self.heard(code, key, now)?;
+        held.room.settle(now, draw()).map_err(Refusal::Refused)?;
+
+        Ok(held.told(code, seat, now, &limits))
+    }
+
+    /// A move by the seat `key` opens.
+    pub fn press(
+        &mut self,
+        code: &str,
+        key: &str,
+        action: Value,
+        now: u64,
+        draw: &mut dyn FnMut() -> u64,
+    ) -> Result<Snapshot, Refusal> {
+        let limits = self.limits;
+        let (held, seat) = self.heard(code, key, now)?;
+        held.room.settle(now, draw()).map_err(Refusal::Refused)?;
+        held.room
+            .press(seat as Player, action, now)
+            .map_err(Refusal::Refused)?;
+
+        Ok(held.told(code, seat, now, &limits))
+    }
+
+    /// The seat `key` opens is given up. The room goes with its last seat.
+    pub fn leave(&mut self, code: &str, key: &str) -> Result<(), Refusal> {
+        let held = self.held.get_mut(code).ok_or(Refusal::NoRoom)?;
+        let seat = held.seat_of(key).ok_or(Refusal::NoSeat)?;
+        held.seats[seat].has_left = true;
+        if held.seats.iter().all(|seat| seat.has_left) {
+            self.held.remove(code);
+        }
+
+        Ok(())
+    }
+
+    /// Drops the rooms nobody has been heard in for too long.
+    pub fn sweep(&mut self, now: u64) {
+        let idle = self.limits.idle_ms;
+        self.held.retain(|_, held| {
+            held.seats
+                .iter()
+                .any(|seat| now.saturating_sub(seat.heard) <= idle)
+        });
+    }
+
+    /// The room and the seat `key` opens in it, the seat marked as heard from.
+    fn heard(&mut self, code: &str, key: &str, now: u64) -> Result<(&mut Held, usize), Refusal> {
+        let held = self.held.get_mut(code).ok_or(Refusal::NoRoom)?;
+        let seat = held.seat_of(key).ok_or(Refusal::NoSeat)?;
+        held.seats[seat].heard = now;
+        held.seats[seat].has_left = false;
+
+        Ok((held, seat))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Numbers that are never the same twice, and the same in every run.
+    fn counter() -> impl FnMut() -> u64 {
+        let mut next = 1000;
+        move || {
+            next += 1;
+            next
+        }
+    }
+
+    fn cell(index: u8) -> Value {
+        json!({ "cell": index })
+    }
+
+    /// A room with both seats taken: its code, and the two keys.
+    fn pair(rooms: &mut Rooms, draw: &mut dyn FnMut() -> u64) -> (String, String, String) {
+        let opened = rooms.open(None, 0, draw).unwrap();
+        let code = opened.snapshot.room.clone();
+        let joined = rooms.join(&code, 0, draw).unwrap();
+        (code, opened.key, joined.key)
+    }
+
+    #[test]
+    fn a_room_is_opened_joined_and_played_in_turn() {
+        let mut draw = counter();
+        let mut rooms = Rooms::default();
+
+        let opened = rooms.open(None, 0, &mut draw).unwrap();
+        let code = opened.snapshot.room.clone();
+        assert!(room::is_code(&code));
+        assert_eq!((opened.snapshot.seat, opened.snapshot.is_full), (0, false));
+
+        let joined = rooms.join(&code, 0, &mut draw).unwrap();
+        assert_eq!((joined.snapshot.seat, joined.snapshot.is_full), (1, true));
+        assert_ne!(opened.key, joined.key);
+        assert_eq!(opened.key.len(), 32);
+
+        // Each key plays for its own seat, in its turn.
+        let wrong = rooms.press(&code, &joined.key, cell(4), 0, &mut draw);
+        assert_eq!(wrong, Err(Refusal::Refused("it is not your move".into())));
+        let played = rooms
+            .press(&code, &opened.key, cell(4), 0, &mut draw)
+            .unwrap();
+        assert_eq!(played.revision, joined.snapshot.revision + 1);
+        // The other seat sees the move when it next looks.
+        let seen = rooms.look(&code, &joined.key, 0, &mut draw).unwrap();
+        assert_eq!(seen.state, played.state);
+        assert_eq!(seen.seat, 1);
+    }
+
+    #[test]
+    fn a_key_opens_one_seat_of_one_room() {
+        let mut draw = counter();
+        let mut rooms = Rooms::default();
+        let (code, first, _) = pair(&mut rooms, &mut draw);
+        let (other, _, _) = pair(&mut rooms, &mut draw);
+
+        assert_eq!(
+            rooms.look("AAAAAA", &first, 0, &mut draw),
+            Err(Refusal::NoRoom)
+        );
+        assert_eq!(
+            rooms.look(&code, "not a key", 0, &mut draw),
+            Err(Refusal::NoSeat)
+        );
+        assert_eq!(rooms.look(&code, "", 0, &mut draw), Err(Refusal::NoSeat));
+        // A key of one room is no key of another.
+        assert_eq!(
+            rooms.press(&other, &first, cell(4), 0, &mut draw),
+            Err(Refusal::NoSeat)
+        );
+        // And a third person finds the room full.
+        assert_eq!(
+            rooms.join(&code, 0, &mut draw),
+            Err(Refusal::Refused("the room is full".into()))
+        );
+    }
+
+    #[test]
+    fn a_seat_that_goes_quiet_is_away_until_it_is_heard_again() {
+        let mut draw = counter();
+        let mut rooms = Rooms::default();
+        let (code, first, second) = pair(&mut rooms, &mut draw);
+        let away = Limits::default().away_ms;
+
+        assert!(
+            !rooms
+                .look(&code, &first, away, &mut draw)
+                .unwrap()
+                .is_other_away
+        );
+        assert!(
+            rooms
+                .look(&code, &first, away + 1, &mut draw)
+                .unwrap()
+                .is_other_away
+        );
+        // The quiet seat looks again: it is back, and the other has been
+        // heard from all along.
+        assert!(
+            !rooms
+                .look(&code, &second, away + 2, &mut draw)
+                .unwrap()
+                .is_other_away
+        );
+        assert!(
+            !rooms
+                .look(&code, &first, away + 3, &mut draw)
+                .unwrap()
+                .is_other_away
+        );
+
+        // A seat that says it leaves is away at once, and the room is kept
+        // for the one who stays.
+        rooms.leave(&code, &second).unwrap();
+        assert!(
+            rooms
+                .look(&code, &first, away + 4, &mut draw)
+                .unwrap()
+                .is_other_away
+        );
+        // When the last seat leaves, the room goes.
+        rooms.leave(&code, &first).unwrap();
+        assert_eq!(rooms.count(), 0);
+        assert_eq!(rooms.leave(&code, &first), Err(Refusal::NoRoom));
+    }
+
+    #[test]
+    fn a_finished_game_gives_way_to_the_next_when_a_seat_next_asks() {
+        let mut draw = counter();
+        let mut rooms = Rooms::default();
+        let (code, first, second) = pair(&mut rooms, &mut draw);
+
+        // The first seat takes the top row while the second plays below.
+        for (turn, index) in [0, 3, 1, 4, 2].into_iter().enumerate() {
+            let key = if turn % 2 == 0 { &first } else { &second };
+            rooms
+                .press(&code, key, cell(index), 100, &mut draw)
+                .unwrap();
+        }
+        let over = rooms.look(&code, &second, 200, &mut draw).unwrap();
+        assert_eq!(over.state["winner"], 0);
+
+        // Long after, whoever asks first finds the next game open, and it is
+        // the second seat's to start.
+        let next = rooms.look(&code, &first, 60_000, &mut draw).unwrap();
+        assert_eq!(next.revision, over.revision + 1);
+        assert_eq!(next.state["winner"], Value::Null);
+        assert_eq!(next.state["toMove"], 1);
+    }
+
+    #[test]
+    fn the_server_holds_so_many_rooms_and_drops_the_idle_ones() {
+        let mut draw = counter();
+        let limits = Limits {
+            rooms: 2,
+            ..Limits::default()
+        };
+        let mut rooms = Rooms::new(limits);
+
+        let old = rooms.open(None, 0, &mut draw).unwrap();
+        let kept = rooms.open(None, 0, &mut draw).unwrap();
+        assert_eq!(rooms.open(None, 0, &mut draw), Err(Refusal::Full));
+        // A game the engine does not have is refused before a room is made.
+        assert!(matches!(
+            Rooms::default().open(Some("chess"), 0, &mut draw),
+            Err(Refusal::Refused(_))
+        ));
+
+        // One room is still asked about, the other is not.
+        let later = limits.idle_ms + 1;
+        rooms
+            .look(&kept.snapshot.room, &kept.key, later, &mut draw)
+            .unwrap();
+        rooms.sweep(later);
+        assert_eq!(rooms.count(), 1);
+        assert_eq!(
+            rooms.look(&old.snapshot.room, &old.key, later, &mut draw),
+            Err(Refusal::NoRoom)
+        );
+        // There is room again.
+        assert!(rooms.open(None, later, &mut draw).is_ok());
+    }
+
+    #[test]
+    fn a_source_that_draws_one_code_again_and_again_is_not_waited_on() {
+        let mut same = || 7;
+        let mut rooms = Rooms::default();
+        assert!(rooms.open(None, 0, &mut same).is_ok());
+        assert_eq!(rooms.open(None, 0, &mut same), Err(Refusal::Full));
+    }
+}

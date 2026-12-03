@@ -26,7 +26,7 @@ const PERSON: Player = 0;
 /// Long enough to see your own move land before the bot answers.
 const BOT_PAUSE_MS: u32 = 450;
 /// How long a finished board stays up before the next game replaces it.
-const NEXT_PAUSE_MS: u32 = 2200;
+pub(crate) const NEXT_PAUSE_MS: u32 = 2200;
 
 /// Who a person plays against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/brbbit-core", "crates/brbbit-wasm"]
+members = ["crates/brbbit-core", "crates/brbbit-server", "crates/brbbit-wasm"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,3 +18,10 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The server is not shipped inside a plugin: it is built for speed, and a
+# request that panics must not take the other rooms down with it.
+[profile.server]
+inherits = "release"
+opt-level = 3
+panic = "unwind"
