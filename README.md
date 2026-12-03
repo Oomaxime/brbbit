@@ -9,8 +9,8 @@ place for the next turn.
 
 ```
     ╷   ╷
-  X │ · │ O      bot · 2 players
-╶───┼───┼───╴    easy · medium · hard
+  X │ · │ O      easy · medium · hard
+╶───┼───┼───╴
   · │ O │ ·
 ╶───┼───┼───╴
   X │ X │ ·
@@ -46,7 +46,7 @@ Give Claude something to do. While it works, a button sits just above the
 prompt:
 
 ```
-[ ▙▄▄▟ play ]
+[ play ]
 ```
 
 Click it and the board opens in its place. The board closes when Claude hands
@@ -56,8 +56,7 @@ left it.
 - Click a free cell to play. The pointer shows the mark you would place.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
   plays, and `1` to `9` play a cell directly. Esc returns to the prompt.
-- Click `bot` or `2 players` to change the mode, and `easy`, `medium` or `hard`
-  to change the level.
+- Click `easy`, `medium` or `hard` to change the bot's level.
 - `/brb` opens or closes the board by hand, even while Claude is working.
   `/brbbit` does the same.
 - `/brb off` takes the button away, and `/brb on` brings it back.

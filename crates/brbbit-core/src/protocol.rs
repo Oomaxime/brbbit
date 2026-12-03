@@ -172,8 +172,16 @@ mod tests {
             "profile": answered["profile"],
         }));
         assert_eq!(harder["profile"]["level"], "hard");
+        // The setting is found by its id: which others stand before it is not
+        // this test's to know.
+        let level = harder["view"]["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|setting| setting["id"] == "level")
+            .unwrap();
         assert_eq!(
-            harder["view"]["settings"][1]["options"][2],
+            level["options"][2],
             json!({ "id": "hard", "word": "hard", "isChosen": true })
         );
 

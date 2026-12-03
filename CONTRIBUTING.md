@@ -112,10 +112,15 @@ yet, because one game did not need it:
 - **Choosing a game.** The engine opens the first game in `ALL`; the `open`
   request already takes a game's id, but nothing lets a person pick one. The
   form is settled, and waits for a second game: one more line of words beside
-  the board, like the mode and the level (`tic-tac-toe · connect 4`), with the
+  the board, like the level (`tic-tac-toe · connect 4`), with the
   last game played opening first. It belongs in the engine's view, as one
   more setting, so that no adapter has to change. Not a menu to go through
   before each game: that is a click in the way every time.
+- **Someone to play against.** The session plays a game between two people
+  on one keyboard, and no longer offers it: BRBbit is for one person, while
+  their agent works. `Mode::OFFERED` in `session.rs` lists what a person may
+  choose; with one mode in it, the board shows none. The mode is kept for
+  play against someone from afar, which is still to be built.
 - **Boards taller than a few rows.** The mod draws a rule between every two
   rows, which suits three rows and not six.
 - **A budget for the search.** It reads a fixed number of moves ahead. A game

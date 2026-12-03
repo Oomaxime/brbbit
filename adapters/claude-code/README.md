@@ -20,14 +20,13 @@ In Claude Code, type this at the prompt:
 
 ## Play
 
-While Claude works, a button sits just above the prompt: `[ ▙▄▄▟ play ]`.
+While Claude works, a button sits just above the prompt: `[ play ]`.
 Click it and the board opens in its place.
 
 - Click a free cell to play. The pointer shows the mark you would place.
 - Once you have clicked the board, the arrow keys move over the cells, Enter
   plays, and `1` to `9` play a cell directly.
-- Click `bot` or `2 players` to change the mode, and `easy`, `medium` or `hard`
-  to change the level.
+- Click `easy`, `medium` or `hard` to change the bot's level.
 - `/brb` opens or closes the board by hand, even while Claude is working.
 - `/brb off` takes the button away, and `/brb on` brings it back.
 

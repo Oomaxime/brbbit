@@ -7,10 +7,11 @@
 // loads it, `./session.ts` talks to it), so a new game needs no change here.
 //
 // Nothing opens by itself. While Claude works, one compact line in the band
-// offers a game: a button drawn as Claude Code draws its own, `[ … play ]`,
-// holding BRBbit's frog as Claude Code's header holds its own mark. It comes
-// with the turn and goes with it, as the spinner does, so the prompt moves
-// once and not twice. Pressed, it gives its place to the board.
+// offers a game: `[ play ]`, a button drawn as Claude Code draws its own and
+// in the grey of its hints, so that it passes unnoticed by anyone but the
+// person at the keyboard. It comes with the turn and goes with it, as the
+// spinner does, so the prompt moves once and not twice. Pressed, it gives its
+// place to the board.
 //
 // The board is for that turn: it steps aside when Claude hands the turn back,
 // the game keeping its place, and the button brings it back at the next.
@@ -41,7 +42,7 @@ import type { CommandRunInput, EngineInterface, Register } from 'claude-code'
 import { drawButtons } from './buttons'
 import { ask } from './engine'
 import { sizeOf } from './layout'
-import { EYE, FROG, PLAY_COLUMNS, SKIN, WORD, partsOf } from './offer'
+import { PLAY_COLUMNS, WORD } from './offer'
 import {
   chooseOption,
   forgetMoves,
@@ -241,7 +242,7 @@ export const register: Register = on => {
         return next(e)
       }
 
-      // Drawn by the mod where it can be, the frog blinks.
+      // Drawn by the mod where it can be: it is then grey to the brackets.
       const canDraw = e.surface === 'terminal' || e.surface === 'desktop'
       if (canDraw && e.props.bodyColumns >= PLAY_COLUMNS) {
         const { Client } = $.ui.resolve(e)
@@ -249,21 +250,13 @@ export const register: Register = on => {
         return <Client key="play" module="./play.tsx" props={null} width={PLAY_COLUMNS} height={1} />
       }
 
-      // Elsewhere it is Claude Code's own button, drawn as the surface
-      // draws one: between brackets in a terminal.
-      const { Button, Text } = $.ui.resolve(e)
-      const [left, head, right] = partsOf(FROG)
+      // Elsewhere it is Claude Code's own button, dim until the pointer or
+      // the focus is on it, drawn as the surface draws one.
+      const { Button } = $.ui.resolve(e)
 
       return (
-        <Button key="play" label="Play a game" onPress={() => openFromButton($)}>
-          <Text color={SKIN} backgroundColor={EYE}>
-            {left}
-          </Text>
-          <Text color={SKIN}>{head}</Text>
-          <Text color={SKIN} backgroundColor={EYE}>
-            {right}
-          </Text>
-          {` ${WORD}`}
+        <Button key="play" label="Play a game" dimColor onPress={() => openFromButton($)}>
+          {WORD}
         </Button>
       )
     }

@@ -39,7 +39,23 @@ pub enum Mode {
 }
 
 impl Mode {
-    const ALL: [Mode; 2] = [Mode::Bot, Mode::Local];
+    /// The modes a person may choose between.
+    ///
+    /// Two people on one keyboard is played right, and is not among them:
+    /// BRBbit is for one person, while their agent works. The mode is kept for
+    /// the day there is someone to play against from afar, and a choice of
+    /// one is no choice, so the board then shows no mode at all.
+    const OFFERED: &'static [Mode] = &[Mode::Bot];
+
+    /// The mode a person who asked for `self` plays in: what they asked for
+    /// where it is offered, as a profile may hold a mode that no longer is.
+    fn offered(self) -> Mode {
+        if Mode::OFFERED.contains(&self) {
+            self
+        } else {
+            Mode::OFFERED[0]
+        }
+    }
 
     fn id(self) -> &'static str {
         match self {
@@ -201,7 +217,7 @@ pub fn open(
         state,
         // A game with no bot is played between people, whatever the profile says.
         mode: if info.has_bot {
-            profile.mode
+            profile.mode.offered()
         } else {
             Mode::Local
         },
@@ -261,8 +277,9 @@ pub fn choose(
 
     match setting {
         "mode" => {
-            let mode = Mode::ALL
-                .into_iter()
+            let mode = Mode::OFFERED
+                .iter()
+                .copied()
                 .find(|mode| mode.id() == option)
                 .ok_or_else(refuse)?;
             let rules = rules_of(&current.game)?;
@@ -383,15 +400,16 @@ fn describe(current: &Match, view: View) -> MatchView {
         }),
     };
 
-    // A game with no bot has no mode to choose, and a level means something
-    // only against the bot.
+    // A game with no bot has no mode to choose, nor has one with a single mode
+    // on offer, and a level means something only against the bot.
     let has_bot = games::find(&current.game).is_some_and(|rules| rules.info().has_bot);
     let mut settings = Vec::new();
-    if has_bot {
+    if has_bot && Mode::OFFERED.len() > 1 {
         settings.push(Setting {
             id: "mode",
-            options: Mode::ALL
-                .into_iter()
+            options: Mode::OFFERED
+                .iter()
+                .copied()
                 .map(|mode| Choice {
                     id: mode.id(),
                     word: mode.word(),
@@ -462,13 +480,12 @@ mod tests {
             .collect()
     }
 
-    /// Plays `cells` in turn, each for whoever is to move, with no bot between.
+    /// Plays `cells` in turn, each for whoever is to move, with no bot
+    /// between. No request opens such a game while two players is not on
+    /// offer, so the match is put in that mode by hand.
     fn local_game(cells: &[u8]) -> Step {
-        let profile = Profile {
-            mode: Mode::Local,
-            ..Profile::default()
-        };
-        let mut step = open(None, profile, None, 1).unwrap();
+        let mut step = fresh();
+        step.current.mode = Mode::Local;
         for &index in cells {
             step = pressed(&step, index);
         }
@@ -587,6 +604,50 @@ mod tests {
     }
 
     #[test]
+    fn two_players_is_kept_and_not_offered() {
+        // The board shows no mode to choose: there is one, the bot.
+        let step = pressed(&fresh(), 4);
+        let ids = |step: &Step| -> Vec<_> {
+            step.view
+                .settings
+                .iter()
+                .map(|setting| setting.id)
+                .collect()
+        };
+        assert_eq!(ids(&step), ["level"]);
+
+        // Asking for it by name is refused, as any option the engine has not.
+        let asked = choose(
+            step.current.clone(),
+            "mode",
+            "local",
+            step.profile.clone(),
+            0,
+        );
+        assert!(asked.is_err());
+
+        // A profile kept from when it was offered opens against the bot, and
+        // is handed back as it was kept.
+        let kept = Profile {
+            mode: Mode::Local,
+            ..Profile::default()
+        };
+        let opened = open(None, kept.clone(), None, 1).unwrap();
+        assert_eq!(opened.current.mode, Mode::Bot);
+        assert_eq!(ids(&opened), ["level"]);
+        assert_eq!(opened.profile, kept);
+
+        // A game between two people that a host still holds is played to its
+        // end with nothing to set, and the next one is against the bot.
+        let local = local_game(&[0, 3, 1, 4]);
+        assert_eq!(ids(&local), [""; 0]);
+        let over = pressed(&local, 2);
+        let next = wake(over.current, NEXT_DUE, over.profile, 9).unwrap();
+        assert_eq!(next.current.mode, Mode::Bot);
+        assert_eq!(next.effects, [BOT_DUE]);
+    }
+
+    #[test]
     fn a_game_against_the_bot_is_scored_once_under_its_game() {
         // The person plays hard's moves against an easy bot until someone
         // wins: whoever it is, exactly one result is recorded.
@@ -629,7 +690,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_level_keeps_the_game_and_a_new_mode_starts_one() {
+    fn a_new_level_keeps_the_game() {
         let step = pressed(&fresh(), 4);
 
         let harder = choose(
@@ -647,28 +708,6 @@ mod tests {
         );
         // The bot is still to move: the new revision is waiting for it too.
         assert_eq!(harder.effects, [BOT_DUE]);
-
-        let local = choose(
-            harder.current.clone(),
-            "mode",
-            "local",
-            harder.profile.clone(),
-            0,
-        )
-        .unwrap();
-        assert_eq!(glyphs(&local), ".........");
-        assert_eq!(local.profile.mode, Mode::Local);
-        // A new game: the first move has changed hands, and no bot is woken.
-        assert_eq!(local.current.first, 1);
-        assert_eq!(local.effects, []);
-        // Two people need no level.
-        let ids: Vec<_> = local
-            .view
-            .settings
-            .iter()
-            .map(|setting| setting.id)
-            .collect();
-        assert_eq!(ids, ["mode"]);
     }
 
     #[test]
@@ -714,7 +753,7 @@ mod tests {
             .filter(|option| option.is_chosen)
             .map(|option| option.word)
             .collect();
-        assert_eq!(chosen, ["bot", "medium"]);
+        assert_eq!(chosen, ["medium"]);
     }
 
     #[test]
