@@ -25,9 +25,10 @@
 // A game against someone else is played in a room that a server keeps
 // (`./room.ts`). The word `online` beside the board finds an opponent, anyone
 // who pressed it too; `/brb invite` opens a room and says its code, and
-// `/brb join` with the code takes the other seat. Such a board is not for a
-// turn: it stays until `bot` is pressed or `/brb` closes it, and either gives
-// the seat up.
+// `/brb join` with the code takes the other seat. Someone is then at the
+// other end of the board, so it does not step aside the moment Claude is
+// done: the game being played goes on to its end, and the board steps aside
+// then. `bot`, or `/brb`, gives the seat up at any time.
 //
 // The mod is never handed a prompt, an answer or a tool call. To know that
 // Claude is working it hears `session.state`, which says busy, waiting or
@@ -52,6 +53,8 @@ import { sizeOf } from './layout'
 import { PLAY_COLUMNS, WORD } from './offer'
 import {
   codeFrom,
+  finishAfterThisGame,
+  goOnPlaying,
   joinRoom,
   leaveRoom,
   meetOpponent,
@@ -330,12 +333,23 @@ export const register: Register = (on, options) => {
     if (!isIdle) {
       if (wasIdle) {
         forgetMoves()
+        // Back at work: a game against someone goes on after this one.
+        await goOnPlaying($)
       }
-    } else if ((await read($, isOffered)) && (await roomIn($)) === null) {
+    } else if (!(await read($, isOffered))) {
+      // With the button taken away, the board is the person's to close.
+    } else if ((await roomIn($)) !== null) {
+      // Claude has handed everything back, and someone is at the other end
+      // of the board: the game is not cut short. It goes on to its end, and
+      // the board steps aside then. From here the seat alone keeps the board
+      // up, so that it goes when the seat is given up.
+      await update($, isOpenedByHand, () => false)
+      await update($, isOpenForTurn, () => false)
+      await finishAfterThisGame($)
+    } else {
       // Claude has handed everything back: the board steps aside, the game
       // stays. That is worth a word only to someone who was in the middle of
-      // one. With the button taken away, the board is the person's to close,
-      // and so is a board with a friend at the other end of it.
+      // one.
       //
       // Whether the turn was still running a moment ago is not asked: the
       // band may have heard of its end before this hook did.

@@ -40,6 +40,11 @@ export type Outcome =
 
 const seat = atom({ plugin: 'brbbit', key: 'room' } as const, null, { shape: 'room-1' })
 
+// Whether the game being played in the room is the last: Claude is done, and
+// the seat is given up when the game ends. A game against someone is never
+// cut short.
+const isLastGame = atom({ plugin: 'brbbit', key: 'isLastGame' } as const, false)
+
 /** How often the room is asked about, while it is held. */
 const LOOK_EVERY_MS = 1500
 /** How far that stretches while the server does not answer, or says to slow down. */
@@ -48,6 +53,8 @@ const LOOK_AT_MOST_MS = 12_000
 const SEEK_FOR_MS = 30_000
 /** How long an opponent met by chance may be away before the seat is given up. */
 const ALONE_FOR_MS = 20_000
+/** How long the result of the last game stays up before the seat is given up. */
+const SHOW_RESULT_MS = 1800
 /** How long the server is given to answer. */
 const PATIENCE_MS = 8000
 /** No answer about a room is longer than a few hundred bytes. */
@@ -68,6 +75,8 @@ let alone = 0
 // each at a time.
 let isEntering = false
 let isPressing = false
+// The seat whose giving up is arranged, so that it is arranged once.
+let ending: string | null = null
 
 /** A room's code as a person may have typed it, or null where it is not one. */
 export function codeFrom(typed: string) {
@@ -174,8 +183,56 @@ async function take(
       ? ({ ...held, said, view: drawn.view } as unknown as Seated)
       : now
   })
+  await endIfOver($, held.key, drawn.view)
 
   return true
+}
+
+/**
+ * Claude is done. A game being played goes on to its end, and is the last:
+ * when it is over, its result stays up a moment and the seat is given up. A
+ * room where nobody has come yet for a game with anyone is left at once, as
+ * there is no game to wait for. One where a friend is expected is kept.
+ */
+export async function finishAfterThisGame($: EngineInterface) {
+  const held = await roomIn($)
+
+  if (held === null) {
+    return
+  }
+  if (fieldOf(held.said, 'isPublic') === true && fieldOf(held.said, 'isFull') !== true) {
+    await leaveRoom($)
+
+    return
+  }
+  await update($, isLastGame, () => true)
+  await endIfOver($, held.key, held.view)
+}
+
+/** Claude works again: the room goes on, one game after another. */
+export async function goOnPlaying($: EngineInterface) {
+  await update($, isLastGame, () => false)
+}
+
+/** Arranges for the seat to be given up, where its last game is over. */
+async function endIfOver($: EngineInterface, key: string, view: MatchView) {
+  if (!view.isOver || ending === key || !(await read($, isLastGame))) {
+    return
+  }
+  ending = key
+  $.clock.after(SHOW_RESULT_MS, () => {
+    void endNow($, key).catch(() => undefined)
+  })
+}
+
+async function endNow($: EngineInterface, key: string) {
+  const held = await roomIn($)
+
+  ending = null
+  // Still that seat, and Claude has not gone back to work in the meantime.
+  if (held !== null && held.key === key && (await read($, isLastGame))) {
+    await leaveRoom($)
+  }
 }
 
 /** Takes a seat from what the server answered to opening or joining a room. */
@@ -301,7 +358,9 @@ export async function leaveRoom($: EngineInterface) {
     return
   }
   watch += 1
+  ending = null
   await update($, seat, () => null)
+  await update($, isLastGame, () => false)
   // Told once and not insisted on: a server that does not hear it finds the
   // seat quiet soon enough.
   await send($, held.server, 'DELETE', `/v1/rooms/${held.code}/seat`, held.key, null)
