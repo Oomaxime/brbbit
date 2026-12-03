@@ -13,5 +13,13 @@
     "tic-tac-toe",
     "fun"
   ],
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "server": {
+      "type": "string",
+      "title": "Game server",
+      "description": "The address of the server that keeps games played against a friend, such as https://example.org. Leave it empty to play against the bot only: BRBbit then never reaches the network.",
+      "default": ""
+    }
+  }
 }

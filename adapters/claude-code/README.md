@@ -33,13 +33,21 @@ Click it and the board opens in its place.
 A finished game starts the next one by itself, and the first move changes
 hands with every game.
 
+To play against a friend, type `/brb invite` and give them the code it
+answers; they type `/brb join` and the code. That needs a game server, whose
+address is set in the mod's options.
+
 ## What it can do on your machine
 
 Nothing beyond the game. It keeps the game in progress, your level and your
-score in Claude Code's own storage, and sends nothing anywhere. It reads no
-file, runs no program and never reaches the network. It is never handed what
-you ask Claude or what Claude answers: all it hears of your session is whether
-Claude is busy.
+score in Claude Code's own storage. It reads no file and runs no program. It
+is never handed what you ask Claude or what Claude answers: all it hears of
+your session is whether Claude is busy.
+
+Against the bot it sends nothing anywhere. To play against a friend it talks
+to one game server and sends it a room's code and your moves, with no name and
+no account. The server keeps the game in memory while you play, and sees your
+IP address, as any server does, without writing it down.
 
 The rules and the bot are in `hooks/engine.wasm`, a WebAssembly module with no
 imports, built from the Rust source in the same repository. The project's CI

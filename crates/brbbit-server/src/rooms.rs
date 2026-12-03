@@ -23,6 +23,9 @@ pub struct Limits {
     pub idle_ms: u64,
     /// How long a seat may stay silent before the others are told it is away.
     pub away_ms: u64,
+    /// How long a room is kept with nothing happening in it, however often
+    /// it is asked about: a board left open and forgotten goes on asking.
+    pub quiet_ms: u64,
 }
 
 impl Default for Limits {
@@ -31,6 +34,7 @@ impl Default for Limits {
             rooms: 5_000,
             idle_ms: 10 * 60 * 1000,
             away_ms: 15 * 1000,
+            quiet_ms: 30 * 60 * 1000,
         }
     }
 }
@@ -67,6 +71,9 @@ struct Held {
     room: Room,
     /// One for each seat taken, in the order they were.
     seats: Vec<Seat>,
+    /// When something last happened in the room: a seat taken, a move, a new
+    /// game.
+    changed: u64,
 }
 
 impl Held {
@@ -84,6 +91,21 @@ impl Held {
     fn told(&self, code: &str, seat: usize, now: u64, limits: &Limits) -> Snapshot {
         self.room
             .snapshot(code, seat as Player, self.is_other_away(seat, now, limits))
+    }
+
+    /// Does `change` to the room, and notes the time where it changed it.
+    fn doing(
+        &mut self,
+        now: u64,
+        change: impl FnOnce(&mut Room) -> Result<(), String>,
+    ) -> Result<(), Refusal> {
+        let before = self.room.revision();
+        change(&mut self.room).map_err(Refusal::Refused)?;
+        if self.room.revision() != before {
+            self.changed = now;
+        }
+
+        Ok(())
     }
 }
 
@@ -147,6 +169,7 @@ impl Rooms {
                 heard: now,
                 has_left: false,
             }],
+            changed: now,
         };
         let snapshot = held.told(&code, 0, now, &self.limits);
         self.held.insert(code, held);
@@ -164,6 +187,7 @@ impl Rooms {
         let limits = self.limits;
         let held = self.held.get_mut(code).ok_or(Refusal::NoRoom)?;
         let seat = held.room.join().map_err(Refusal::Refused)? as usize;
+        held.changed = now;
         let key = new_key(draw);
         held.seats.push(Seat {
             key: key.clone(),
@@ -188,7 +212,8 @@ impl Rooms {
     ) -> Result<Snapshot, Refusal> {
         let limits = self.limits;
         let (held, seat) = self.heard(code, key, now)?;
-        held.room.settle(now, draw()).map_err(Refusal::Refused)?;
+        let seed = draw();
+        held.doing(now, |room| room.settle(now, seed))?;
 
         Ok(held.told(code, seat, now, &limits))
     }
@@ -204,10 +229,9 @@ impl Rooms {
     ) -> Result<Snapshot, Refusal> {
         let limits = self.limits;
         let (held, seat) = self.heard(code, key, now)?;
-        held.room.settle(now, draw()).map_err(Refusal::Refused)?;
-        held.room
-            .press(seat as Player, action, now)
-            .map_err(Refusal::Refused)?;
+        let seed = draw();
+        held.doing(now, |room| room.settle(now, seed))?;
+        held.doing(now, |room| room.press(seat as Player, action, now))?;
 
         Ok(held.told(code, seat, now, &limits))
     }
@@ -224,13 +248,16 @@ impl Rooms {
         Ok(())
     }
 
-    /// Drops the rooms nobody has been heard in for too long.
+    /// Drops the rooms nobody has been heard in for too long, and those in
+    /// which nothing has happened for longer still.
     pub fn sweep(&mut self, now: u64) {
-        let idle = self.limits.idle_ms;
+        let limits = self.limits;
         self.held.retain(|_, held| {
-            held.seats
+            let is_heard = held
+                .seats
                 .iter()
-                .any(|seat| now.saturating_sub(seat.heard) <= idle)
+                .any(|seat| now.saturating_sub(seat.heard) <= limits.idle_ms);
+            is_heard && now.saturating_sub(held.changed) <= limits.quiet_ms
         });
     }
 
@@ -432,6 +459,36 @@ mod tests {
         );
         // There is room again.
         assert!(rooms.open(None, later, &mut draw).is_ok());
+    }
+
+    #[test]
+    fn a_room_where_nothing_happens_is_dropped_however_often_it_is_asked_about() {
+        let mut draw = counter();
+        let limits = Limits::default();
+        let mut rooms = Rooms::new(limits);
+        let (code, first, second) = pair(&mut rooms, &mut draw);
+
+        // A board left open goes on asking, every few seconds, for half an
+        // hour. Nothing is played.
+        let mut now = 0;
+        while now <= limits.quiet_ms {
+            rooms.look(&code, &first, now, &mut draw).unwrap();
+            rooms.sweep(now);
+            assert_eq!(rooms.count(), 1);
+            now += 5_000;
+        }
+        rooms.look(&code, &first, now, &mut draw).unwrap();
+        rooms.sweep(now);
+        assert_eq!(rooms.count(), 0);
+
+        // A move is something happening: the room is kept from then.
+        let (code, first, _) = pair(&mut rooms, &mut draw);
+        rooms
+            .press(&code, &first, cell(4), now + limits.quiet_ms, &mut draw)
+            .unwrap();
+        rooms.sweep(now + limits.quiet_ms + 1);
+        assert_eq!(rooms.count(), 1);
+        let _ = second;
     }
 
     #[test]

@@ -13,10 +13,25 @@ export type Stored = {
   effects: Json
 }
 
+/** The seat this session holds in a room, where it plays against someone far away. */
+export type Seated = {
+  /** The server that keeps the room. */
+  server: string
+  /** The room's code. */
+  code: string
+  /** What lets this session, and no other, play for the seat. */
+  key: string
+  /** What the server last said of the room, as it came. */
+  said: Json
+  /** What to draw: the engine's reading of what the server said. */
+  view: Json
+}
+
 declare module 'claude-code' {
   interface PluginState {
     brbbit: {
       session: Shaped<Stored | null>
+      room: Shaped<Seated | null>
       /** Whether the board was opened to stay, as `/brb` opens it. */
       isOpenedByHand: boolean
       /** Whether the board was opened, with the button, for the turn that was running. */

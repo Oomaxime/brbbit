@@ -1,8 +1,9 @@
 {
-  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files, runs programs or reaches the network, and no event here carries the conversation.",
+  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files or runs programs, and no event here carries the conversation. One call reaches the network: http.fetch, which hooks/room.ts alone makes, to the game server named in the mod's options and only once the person has asked to play against a friend. It sends a room's code, a seat's key and a move.",
   "calls": [
     "clock.after",
     "command.register",
+    "http.fetch",
     "state.get",
     "state.set",
     "store.get",
@@ -20,9 +21,10 @@
   ],
   "wasmImports": [],
   "never": {
-    "about": "Events that carry the conversation: what the person typed, what Claude answered, what a tool was asked and what it returned. The check fails if the mod hears one, even where it is also listed under events. A name that ends with a dot stands for every event that starts with it. BRBbit knows that Claude is working from session.state, which says busy, waiting or idle and nothing else. Keep it so: a mod that may one day reach the network, to play against someone, must have nothing to tell.",
+    "about": "Events that carry the conversation: what the person typed, what Claude answered, what a tool was asked and what it returned, and every request Claude Code itself sends, which http.fetch would hand over as an event. The check fails if the mod hears one, even where it is also listed under events. A name that ends with a dot stands for every event that starts with it. BRBbit knows that Claude is working from session.state, which says busy, waiting or idle and nothing else. Keep it so: the mod reaches a game server, and must have nothing to tell it. Calling http.fetch is not hearing it: the call is listed above, the event is refused here.",
     "events": [
       "agent.",
+      "http.",
       "prompt.",
       "session.append",
       "session.compact",

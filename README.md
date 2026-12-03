@@ -64,6 +64,17 @@ left it.
 A finished game starts the next one by itself, and the first move changes
 hands with every game.
 
+### With a friend
+
+- `/brb invite` opens a room and gives you its code, such as `K7QF2M`.
+- Your friend types `/brb join K7QF2M` in their own Claude Code.
+- You play in turn, and the first move changes hands with every game. `/brb`
+  closes the board and leaves the room.
+
+A game server keeps the room and checks every move. Its address is set in
+BRBbit's options (`/config`); with none set, BRBbit plays against the bot only
+and never reaches the network.
+
 ## The game: tic-tac-toe with three marks
 
 Each player holds at most three marks. When you place a fourth, your oldest
@@ -76,10 +87,14 @@ holds its cell until that move is made.
 ## What it can do on your machine
 
 Nothing beyond the game. It keeps the game in progress, your level and your
-score in Claude Code's own storage, and sends nothing anywhere. It reads no
-file, runs no program and never reaches the network. It is never handed what
-you ask Claude or what Claude answers: all it hears of your session is whether
-Claude is busy.
+score in Claude Code's own storage. It reads no file and runs no program. It
+is never handed what you ask Claude or what Claude answers: all it hears of
+your session is whether Claude is busy.
+
+Against the bot it sends nothing anywhere. To play against a friend it talks
+to one game server and sends it a room's code and your moves, with no name and
+no account. The server keeps the game in memory while you play, and sees your
+IP address, as any server does, without writing it down.
 
 That is checked, not just promised: the project's CI fails if a change makes
 BRBbit ask Claude Code for anything more. [SECURITY.md](SECURITY.md) has the
@@ -91,7 +106,7 @@ BRBbit is an early prototype: one game, in Claude Code. Next:
 
 - More games.
 - Other coding agents, such as Pi and OpenCode.
-- Playing against another person online.
+- Finding an opponent by itself, with no code to pass on.
 
 ---
 
@@ -108,6 +123,7 @@ install.
 crates/brbbit-core     the engine, in Rust: the rules of each game, the bot,
                        and how a game is played
 crates/brbbit-wasm     the same engine as a WebAssembly module
+crates/brbbit-server   the game server: the referee when two people play
 adapters/claude-code   the Claude Code mod: draws the board, sends back
                        what was pressed, waits when asked
 ```
@@ -123,9 +139,11 @@ things:
   engine, so an adapter only draws and waits.
 - **A new game is one Rust file.** It states its rules and its moves; the bot's
   search and everything about how a game is played are shared.
-- **Moves can be checked elsewhere.** The engine checks every state it is
-  handed and refuses a move the rules do not allow, so a server can replay a
-  game with the same code.
+- **The referee runs the same code.** The engine checks every state it is
+  handed and refuses a move the rules do not allow. The game server is that
+  engine behind five routes, so what it allows is exactly what your board
+  allows, and each player's own engine checks what the server says before
+  drawing it.
 
 The bot is a game-tree search (negamax with alpha-beta pruning). It reads two,
 three or ten moves ahead depending on the level and answers in a few

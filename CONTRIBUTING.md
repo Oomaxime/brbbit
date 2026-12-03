@@ -46,6 +46,7 @@ the direction before you spend time on it.
 cargo test                                   # the engine's tests
 ./scripts/build.sh                           # rebuild engine.wasm
 ./scripts/check-mod.sh                       # the mod: valid, within its capabilities, tests pass
+cargo run --package brbbit-server            # the game server, on http://127.0.0.1:8787
 claude --plugin-dir adapters/claude-code     # play it: type /brb
 ```
 
@@ -58,14 +59,22 @@ crates/brbbit-core/src
   search.rs      the bot: a game-tree search any two-sided game can use
   session.rs     how a game is played: bot or two players, who opens, what
                  follows a move, the score
+  room.rs        a game between people far apart: what the server keeps
+                 of it, and the view each player's engine makes of it
   protocol.rs    the one door in: JSON requests, JSON replies
 crates/brbbit-wasm     the engine's three WebAssembly exports
+crates/brbbit-server   the game server, for two people far apart
+  src/http.rs          its five routes, and what a request goes through
+  src/rooms.rs         the rooms it holds, and the key to each seat
+  src/throttle.rs      how much one address may ask
 adapters/claude-code   the Claude Code mod
   hooks/register.tsx   the wiring to Claude Code: when the button and the
                        board show
   hooks/play.tsx       the play button the mod draws itself
   hooks/offer.ts       what that button reads, for its two drawings
   hooks/session.ts     stores what the engine answers, waits when it asks
+  hooks/room.ts        the one file that reaches the network: a seat in a
+                       room on the game server
   hooks/layout.ts      where everything stands in the drawing
   hooks/board.tsx      the board the mod draws itself
   hooks/buttons.tsx    the same board with Buttons, where it cannot
@@ -177,8 +186,8 @@ connection or start a program, whatever its code says. The mod is different.
 It runs inside Claude Code, which would let a mod read files, run programs and
 reach the network.
 
-BRBbit needs none of that, and people install it trusting that it does none of
-it. `adapters/claude-code/capabilities.json` lists every call the mod makes on
+BRBbit reads no file and runs no program, and people install it trusting that.
+`adapters/claude-code/capabilities.json` lists every call the mod makes on
 Claude Code and every event it hears. `./scripts/check-mod.sh`, which CI runs,
 asks Claude Code's own validator what the mod uses and fails if anything is
 not on that list.
@@ -192,9 +201,25 @@ One thing is not open to that: the mod is never handed the conversation. The
 events that carry what a person types, what Claude answers or what a tool does
 are named in the same file, under `never`, and the check fails if the mod
 hears one, listed or not. To know that Claude is working, the mod hears
-`session.state`, which says busy, waiting or idle and nothing else. Playing
-online will one day need the network, and a mod that can reach a server must
-have nothing to tell it but the game.
+`session.state`, which says busy, waiting or idle and nothing else. The mod
+reaches a game server, and a mod that can reach a server must have nothing to
+tell it but the game.
+
+The network is one call, `http.fetch`, and one file makes it:
+`hooks/room.ts`, to the game server and only once a person has asked to play
+against a friend. Keep it there. Two rules hold for anything that crosses it:
+
+- **Out, only the game.** A room's code, a seat's key, a move. Nothing that
+  says who the person is or what they are working on.
+- **In, nothing is drawn as it came.** What the server says goes to the
+  engine (`watch` in `room.rs`), which refuses what the rules could not have
+  produced and writes every word of the view itself. A new field in what the
+  server says is a new thing for the engine to check, not for the mod to show.
+
+To try a change to online play, run the server on your machine, set BRBbit's
+`Game server` option to `http://127.0.0.1:8787` in `/config`, and open two
+sessions with `claude --plugin-dir adapters/claude-code`: `/brb invite` in
+one, `/brb join` and the code in the other.
 
 ### Trying someone else's change
 

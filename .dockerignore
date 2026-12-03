@@ -1,0 +1,6 @@
+# What a container build is sent. The server's image needs the Rust sources
+# and nothing else.
+target
+.git
+adapters
+node_modules
