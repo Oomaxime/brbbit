@@ -1,5 +1,5 @@
 {
-  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files or runs programs, and no event here carries the conversation. One call reaches the network: http.fetch, which hooks/room.ts alone makes, to the game server named in the mod's options and only once the person has asked to play against someone else. It sends a room's code, a seat's key, a move, and with each request for a seat which game it is for and a random ticket.",
+  "about": "Everything the mod may ask of Claude Code. scripts/check-mod.sh fails when the mod uses a call or hears an event that is not listed here, so adding one is a visible change that a reviewer must accept. Nothing here reads files or runs programs, and no event here carries the conversation. One call reaches the network: http.fetch, which hooks/room.ts alone makes, to the project's game server, whose address is written in that file, and only once the person has asked to play against someone else. It sends a room's code, a seat's key, a move, and with each request for a seat which game it is for and a random ticket.",
   "calls": [
     "clock.after",
     "command.register",

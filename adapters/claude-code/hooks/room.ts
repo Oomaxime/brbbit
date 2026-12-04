@@ -92,19 +92,13 @@ export function codeFrom(typed: string) {
 }
 
 /**
- * The server's address as the options give it, or null where it is unset or
- * not one to send a key to: the key is all that keeps a seat, so it travels
- * over https, or over http to this machine alone, where someone tries their
- * own server.
+ * The game server: the project's own, and the one address the mod ever
+ * reaches. It is written here and not asked of the person: someone who
+ * installs a game has no address to choose. Over https, as a seat's key is
+ * all that keeps the seat. To try a server of your own while you work on
+ * BRBbit, change it here, and do not commit that.
  */
-export function serverFrom(option: unknown) {
-  const address = typeof option === 'string' ? option.trim().replace(/\/+$/, '') : ''
-  const isSafe =
-    /^https:\/\/[^\s/?#@]+$/.test(address) ||
-    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(address)
-
-  return isSafe ? address : null
-}
+export const SERVER = 'https://server-production-790ab71d.up.railway.app'
 
 /**
  * The seat held, or null. Read while a hook draws, it subscribes the drawing:

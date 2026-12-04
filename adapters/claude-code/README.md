@@ -45,9 +45,8 @@ stays until that game is over.
 
 To play against a friend, type `/brb invite` and give them the code it
 answers; they type `/brb join` and the code. The room is for the game on your
-board. A game server keeps the room: the
-project's own, unless you put another address in the mod's `Game server`
-option, or empty it to play against the bot only.
+board. The project's game server keeps the room, and there is nothing to set
+up.
 
 ## What it can do on your machine
 

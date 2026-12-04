@@ -232,10 +232,12 @@ against a friend. Keep it there. Two rules hold for anything that crosses it:
   produced and writes every word of the view itself. A new field in what the
   server says is a new thing for the engine to check, not for the mod to show.
 
-To try a change to online play, run the server on your machine, set BRBbit's
-`Game server` option to `http://127.0.0.1:8787` in `/config`, and open two
-sessions with `claude --plugin-dir adapters/claude-code`: `/brb invite` in
-one, `/brb join` and the code in the other.
+To try a change to online play, run the server on your machine, change
+`SERVER` in `hooks/room.ts` to `http://127.0.0.1:8787` for the time of the
+try, and open two sessions with `claude --plugin-dir adapters/claude-code`:
+`/brb invite` in one, `/brb join` and the code in the other. The address is
+not an option of the mod: someone who installs a game has none to choose. A
+test fails if another than an https address is left there.
 
 ### Trying someone else's change
 

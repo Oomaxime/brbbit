@@ -40,12 +40,11 @@ vouched for what you are running.
 ## What goes over the network
 
 Against the bot, nothing. BRBbit sends nothing anywhere until you ask to play
-against someone else. Empty the `Game server` option, in `/config`, and it cannot
-reach the network at all.
+against someone else.
 
 When you click `online`, or type `/brb invite` or `/brb join`, the mod talks
-to the game server
-named in that option, and to nothing else. It comes set to the project's own. One file does it,
+to the project's game server and to nothing else. Its address is written in
+the mod, where anyone can read it, and is not something to set. One file does it,
 [`hooks/room.ts`](adapters/claude-code/hooks/room.ts), and it sends five
 things: the room's code, the key of your seat (a random number the server gave
 you when you sat down), your moves, and with each request for a seat which
