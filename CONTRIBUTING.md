@@ -136,9 +136,10 @@ game can count on:
   what a press on it would place and on which cell (`ghost.at`): a disc
   dropped in a column shows at its foot, wherever the pointer is on the
   column.
-- **A board of any height is drawn.** The mod rules a board of three rows,
-  and draws a taller one bare, a line a row, so that it stays the height the
-  band above the prompt can give (`isRuled` in `hooks/layout.ts`).
+- **A board of any height is drawn.** The mod rules a board of three rows
+  both ways. A taller one keeps the rules between its columns and has none
+  between its rows, a line a row, so that six rows take eight lines above the
+  prompt and not thirteen (`hasRowRules` in `hooks/layout.ts`).
 
 What is not there yet, because no game has needed it:
 

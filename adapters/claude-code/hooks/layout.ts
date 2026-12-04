@@ -28,13 +28,13 @@ export type Aim = {
 const GAP = 4
 
 /**
- * Whether a board is drawn with a rule between its rows. A rule a row doubles
- * the height: three rows of cells take seven lines above the prompt, which is
- * what the band can give, and six would take thirteen. A taller board is
- * drawn bare, a line a row, and the dots of its free cells say where they
- * are.
+ * Whether a board is drawn with a rule between its rows, as it always is
+ * between its columns. A rule a row doubles the height: three rows of cells
+ * take seven lines above the prompt, and six would take thirteen. A taller
+ * board keeps the rules between its columns alone, a line a row, which is
+ * also how a board reads where a piece falls down its column.
  */
-export const isRuled = (board: Board) => board.rows <= 3
+export const hasRowRules = (board: Board) => board.rows <= 3
 
 /** The cell a first arrow key lands on: the middle of the board. */
 export const middleOf = (board: Board) =>
@@ -44,7 +44,9 @@ export const middleOf = (board: Board) =>
 // the next it spans four columns and two rows. An edge cell has no line on its
 // open side, so the lines run half a cell past it instead, which gives it the
 // same span: a half-length stroke at each end of a rule, and a row of
-// half-height strokes above and below the board.
+// half-height strokes above and below the board. Those strokes stand on a
+// board with no rule between its rows too: its columns run past its first
+// and last rows by as much.
 const ruleOf = (cols: number) => `╶${Array.from({ length: cols }, () => '───').join('┼')}╴`
 
 const stubsOf = (cols: number, stroke: string) =>
@@ -86,13 +88,11 @@ const cellOf = (view: MatchView, index: number, aim: Aim, hint: Ghost | null): P
     core = { text: ` ${hint.glyph} `, color: toneOf(hint.tone) }
   }
 
-  // Between rules, an edge cell is a column wider on its open side.
-  const isWide = isRuled(view.board)
-
+  // An edge cell is a column wider on its open side.
   return [
-    ...(isWide && column === 0 ? [{ text: ' ', id }] : []),
+    ...(column === 0 ? [{ text: ' ', id }] : []),
     { ...core, id },
-    ...(isWide && column === cols - 1 ? [{ text: ' ', id }] : []),
+    ...(column === cols - 1 ? [{ text: ' ', id }] : []),
   ]
 }
 
@@ -100,18 +100,18 @@ const cellOf = (view: MatchView, index: number, aim: Aim, hint: Ghost | null): P
 const boardOf = (view: MatchView, aim: Aim): { lines: Part[][]; first: number; last: number } => {
   const { cells, cols } = view.board
   const hint = hintOf(view, aim)
-  const hasRules = isRuled(view.board)
-  const lines: Part[][] = hasRules ? [[{ text: stubsOf(cols, '╷'), isDim: true }]] : []
+  const isRuledByRow = hasRowRules(view.board)
+  const lines: Part[][] = [[{ text: stubsOf(cols, '╷'), isDim: true }]]
   const first = lines.length
   let last = first
 
   for (let start = 0; start < cells.length; start += cols) {
-    if (hasRules && start > 0) {
+    if (isRuledByRow && start > 0) {
       lines.push([{ text: ruleOf(cols), isDim: true }])
     }
     const line: Part[] = []
     for (let column = 0; column < cols; column += 1) {
-      if (hasRules && column > 0) {
+      if (column > 0) {
         line.push({ text: '│', isDim: true })
       }
       line.push(...cellOf(view, start + column, aim, hint))
@@ -119,9 +119,7 @@ const boardOf = (view: MatchView, aim: Aim): { lines: Part[][]; first: number; l
     last = lines.length
     lines.push(line)
   }
-  if (hasRules) {
-    lines.push([{ text: stubsOf(cols, '╵'), isDim: true }])
-  }
+  lines.push([{ text: stubsOf(cols, '╵'), isDim: true }])
 
   return { lines, first, last }
 }

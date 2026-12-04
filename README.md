@@ -100,12 +100,14 @@ holds its cell until that move is made.
 ### Four in a row
 
 ```
- ·  ·  ·  ·  ·  ·  ·     bot · online
- ·  ·  ·  ·  ·  ·  ·     easy · medium · hard
- ·  ·  ·  ○  ·  ·  ·     tic-tac-toe · four in a row
- ·  ·  ●  ○  ·  ·  ·
- ·  ○  ●  ●  ○  ·  ·
- ●  ○  ○  ●  ●  ·  ·
+    ╷   ╷   ╷   ╷   ╷   ╷
+  · │ · │ · │ · │ · │ · │ ·      bot · online
+  · │ · │ · │ · │ · │ · │ ·      easy · medium · hard
+  · │ · │ · │ ○ │ · │ · │ ·      tic-tac-toe · four in a row
+  · │ · │ ● │ ○ │ · │ · │ ·
+  · │ ○ │ ● │ ● │ ○ │ · │ ·
+  ● │ ○ │ ○ │ ● │ ● │ · │ ·
+    ╵   ╵   ╵   ╵   ╵   ╵
 ```
 
 Seven columns, six high. Click anywhere on a column and your disc falls to

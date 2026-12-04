@@ -363,16 +363,19 @@ test('a click on a game opens it, and a disc lands at the foot of the column pre
   expect((await word('four in a row'))?.bold).toBeFalsy()
   expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level', 'game'])
 
-  // A click on the other opens it at once: seven columns of six, a line a
-  // row and no rule between them, so that it stands no taller than the first.
+  // A click on the other opens it at once: seven columns of six, ruled
+  // apart, with a line a row and no rule between the rows, which would make
+  // it thirteen lines tall.
   await click('set:game:fourinarow')
   expect((await word('four in a row'))?.bold).toBe(true)
   expect((await word('tic-tac-toe'))?.bold).toBeFalsy()
   const view = await viewOf(ui)
   expect([view.game, view.board.rows, view.board.cols]).toEqual(['fourinarow', 6, 7])
-  expect(layoutOf(view, { hover: null, cursor: null }).length).toBe(6)
-  expect((await ui.find({ type: 'Client' }))?.props.height).toBe(6)
-  expect(await ui.find({ in: 'board', type: 'Text', text: /[┼│╷╵]/ })).toBeUndefined()
+  expect(layoutOf(view, { hover: null, cursor: null }).length).toBe(8)
+  expect((await ui.find({ type: 'Client' }))?.props.height).toBe(8)
+  expect(await ui.find({ in: 'board', type: 'Text', text: /[┼─]/ })).toBeUndefined()
+  expect(await lineOf(ui, 0, { hover: null, cursor: null })).toMatch(/^    ╷   ╷   ╷   ╷   ╷   ╷    /)
+  expect(await lineOf(ui, 7, { hover: null, cursor: null })).toMatch(/^    ╵   ╵   ╵   ╵   ╵   ╵    /)
   // The level is the person's, whatever the game.
   expect((await word('medium'))?.bold).toBe(true)
 
@@ -382,8 +385,8 @@ test('a click on a game opens it, and a disc lands at the foot of the column pre
   expect(await drawn('●')).toMatchObject({ color: 'claude' })
   expect((await drawn('●'))?.bold).toBeFalsy()
   const aimed = { hover: 'cell:3', cursor: null }
-  expect(await lineOf(ui, 0, aimed)).toMatch(/^ ·  ·  ·  ·  ·  ·  · /)
-  expect(await lineOf(ui, 5, aimed)).toMatch(/^ ·  ·  ·  ●  ·  ·  · /)
+  expect(await lineOf(ui, 1, aimed)).toMatch(/^  · │ · │ · │ · │ · │ · │ ·  /)
+  expect(await lineOf(ui, 6, aimed)).toMatch(/^  · │ · │ · │ ● │ · │ · │ ·  /)
 
   // A click there drops it, and the bot answers after its pause.
   await click('cell:3')
@@ -424,7 +427,9 @@ test('on a tall board the arrows walk the columns, and Enter drops the disc', as
   // The first arrow lands in the middle column: the disc shows at its foot.
   await ui.key({ key: 'down' })
   expect((await drawn('●'))?.bold).toBeFalsy()
-  expect(await lineOf(ui, 5, { hover: null, cursor: 24 })).toMatch(/^ ·  ·  ·  ●  ·  ·  · /)
+  expect(await lineOf(ui, 6, { hover: null, cursor: 24 })).toMatch(
+    /^  · │ · │ · │ ● │ · │ · │ ·  /,
+  )
   // One to the right, and Enter: it drops in the next column.
   await ui.key({ key: 'right' })
   await ui.key({ key: 'return' })
@@ -681,12 +686,13 @@ test('where the mod cannot draw the board itself, the cells and words are button
   expect((await ui.find({ key: 'level-hard' }))?.props.label).toBe('hard, selected')
   await ui.unmount()
 
-  // A tall board is drawn a line a row here too, and a press on any free
-  // cell of a column drops a disc at its foot.
+  // A tall board is drawn a line a row here too, its columns ruled apart,
+  // and a press on any free cell of a column drops a disc at its foot.
   const tall = await $.ui.mount({ ...BAND, surface: 'vscode' })
   await tall.press({ key: 'game-fourinarow' })
   expect((await tall.find({ key: 'game-fourinarow' }))?.props.label).toBe('four in a row, selected')
-  expect(await tall.find({ type: 'Text', text: /[┼│]/ })).toBeUndefined()
+  expect(await tall.find({ type: 'Text', text: /┼/ })).toBeUndefined()
+  expect(await tall.find({ type: 'Text', text: /^│$/ })).toBeDefined()
   expect(await tall.find({ key: 'cell-41' })).toBeDefined()
   await tall.press({ key: 'cell-3' })
   expect(await tall.find(mark('●'))).toBeDefined()
