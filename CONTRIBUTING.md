@@ -100,32 +100,48 @@ A two-sided board game needs one new file and one line.
 
 1. Add a module under `crates/brbbit-core/src/games/` that implements the
    `Game` trait from `game.rs`: a state, an action, `new_game`, `check`,
-   `apply` and `view`. States come back from hosts, so `check` must refuse
-   one that breaks what always holds in the game: a piece off the board, a
-   win nobody made, the wrong side to move.
+   `apply` and `view`, and the `WORD` a person reads to choose it. States
+   come back from hosts, so `check` must refuse one that breaks what always
+   holds in the game: a piece off the board, a win nobody made, the wrong
+   side to move.
 2. For its bot, implement `search::Position` for a small copyable form of the
    state: the moves from a position, what each one leads to, and, for a game
    too long to read to its end, how good a position looks. `search::choose`
    does the rest; map the three levels to a depth and a share of random moves,
    as `tictactoe.rs` does, and set `HAS_BOT`. Order the moves best first: the
    search prunes far more.
-3. List the game in `ALL` in `games/mod.rs`.
-4. Test the rules in the module, as `tictactoe.rs` does. The move rule is now
-   written twice, in `apply` and in the search's position: copy
+3. List the game in `ALL` in `games/mod.rs`. That puts its word beside the
+   board for a person to choose, and lets a room be opened for it.
+4. Test the rules in the module, as the two games there do. The move rule is
+   now written twice, in `apply` and in the search's position: copy
    `the_search_plays_by_the_same_rules`, which plays random games and fails
    the moment the two disagree.
 
-The session, the protocol and the mod need no change for the game to be
-played: they deal in boards of cells, not in any one game. What is not there
-yet, because one game did not need it:
+`tictactoe.rs` is the short one to read first. `fourinarow.rs` shows what a
+longer game needs: a position packed into bits, moves ordered by what they
+do, and a say on how good a position looks, for where the search stops
+before the end.
 
-- **Choosing a game.** The engine opens the first game in `ALL`; the `open`
-  request already takes a game's id, but nothing lets a person pick one. The
-  form is settled, and waits for a second game: one more line of words beside
-  the board, like the level (`tic-tac-toe · connect 4`), with the
-  last game played opening first. It belongs in the engine's view, as one
-  more setting, so that no adapter has to change. Not a menu to go through
-  before each game: that is a click in the way every time.
+The session, the protocol and the mod need no change for the game to be
+played: they deal in boards of cells, not in any one game. Three things a
+game can count on:
+
+- **A person chooses the game beside the board.** The games are one more
+  line of words there, like the level (`tic-tac-toe · four in a row`), which
+  the engine adds to the view as a setting, so that no adapter has to change.
+  The game last chosen is the one that opens next time. Not a menu to go
+  through before each game: that is a click in the way every time. In a room
+  there is no such line: the game is chosen before the seat is taken.
+- **A piece may land elsewhere than where it is pressed.** Each cell says
+  what a press on it would place and on which cell (`ghost.at`): a disc
+  dropped in a column shows at its foot, wherever the pointer is on the
+  column.
+- **A board of any height is drawn.** The mod rules a board of three rows,
+  and draws a taller one bare, a line a row, so that it stays the height the
+  band above the prompt can give (`isRuled` in `hooks/layout.ts`).
+
+What is not there yet, because no game has needed it:
+
 - **Two people on one keyboard.** The session plays such a game, and does
   not offer it: BRBbit is for one person, while their agent works.
   `Mode::OFFERED` in `session.rs` lists the modes of a match a person may
@@ -133,15 +149,11 @@ yet, because one game did not need it:
   stands beside those modes on the board, and a host that reaches a game
   server finds a room when it is pressed (`ONLINE` in `session.rs`, and
   `room.rs`).
-- **Boards taller than a few rows.** The mod draws a rule between every two
-  rows, which suits three rows and not six.
-- **A budget for the search.** It reads a fixed number of moves ahead. A game
-  with many moves a turn will need a limit on time or on positions visited.
-- **A piece that lands somewhere else.** Under the pointer, a cell shows the
-  mark a press would put on that cell. In a game where you press a column and
-  the piece drops to the bottom, the hint would show in the wrong place.
-- **Draws against the bot.** The session scores them and announces them, but
-  no game has had one yet, so that path has only been tried by hand.
+- **A budget for the search.** It reads a fixed number of moves ahead, which
+  seven moves a turn still allow. A game with many more will need a limit on
+  time or on positions visited.
+- **A different game in a room already open.** Two friends who want another
+  game open another room.
 
 If your game needs one of these, open an issue first: it is a design
 decision more than a patch.
@@ -212,9 +224,9 @@ The network is one call, `http.fetch`, and one file makes it:
 `hooks/room.ts`, to the game server and only once a person has asked to play
 against a friend. Keep it there. Two rules hold for anything that crosses it:
 
-- **Out, only the game.** A room's code, a seat's key, a move, and a random
-  ticket with each request for a seat. Nothing that says who the person is or
-  what they are working on.
+- **Out, only the game.** A room's code, a seat's key, a move, and with each
+  request for a seat which game it is for and a random ticket. Nothing that
+  says who the person is or what they are working on.
 - **In, nothing is drawn as it came.** What the server says goes to the
   engine (`watch` in `room.rs`), which refuses what the rules could not have
   produced and writes every word of the view itself. A new field in what the

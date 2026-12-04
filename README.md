@@ -11,7 +11,7 @@ place for the next turn.
     ╷   ╷
   X │ · │ O      bot · online
 ╶───┼───┼───╴    easy · medium · hard
-  · │ O │ ·
+  · │ O │ ·      tic-tac-toe · four in a row
 ╶───┼───┼───╴
   X │ X │ ·
     ╵   ╵
@@ -54,12 +54,15 @@ the turn back, and at the next turn the button brings your game back where you
 left it.
 
 - Click a free cell to play. The pointer shows the mark you would place.
-- Once you have clicked the board, the arrow keys move over the cells, Enter
-  plays, and `1` to `9` play a cell directly. Esc returns to the prompt.
+- Once you have clicked the board, the arrow keys move over the cells and
+  Enter plays; on the tic-tac-toe board `1` to `9` play a cell directly. Esc
+  returns to the prompt.
 - Click `easy`, `medium` or `hard` to change the bot's level.
-- Click `online` to play against someone else: whoever clicked it too. If
-  nobody is around, you are given back to the bot after half a minute. `bot`
-  brings you back at any time.
+- Click `tic-tac-toe` or `four in a row` to change game. The one you chose
+  last is the one that opens next time.
+- Click `online` to play against someone else: whoever clicked it too, with
+  the same game on their board. If nobody is around, you are given back to
+  the bot after half a minute. `bot` brings you back at any time.
 - `/brb` opens or closes the board by hand, even while Claude is working.
   `/brbbit` does the same.
 - `/brb off` takes the button away, and `/brb on` brings it back.
@@ -69,7 +72,8 @@ hands with every game.
 
 ### With a friend
 
-- `/brb invite` opens a room and gives you its code, such as `K7QF2M`.
+- `/brb invite` opens a room for the game on your board and gives you its
+  code, such as `K7QF2M`.
 - Your friend types `/brb join K7QF2M` in their own Claude Code.
 - You play in turn, and the first move changes hands with every game. `/brb`
   closes the board and leaves the room.
@@ -85,7 +89,9 @@ To play against the bot only, empty the `Game server` option in `/config`:
 BRBbit then cannot reach the network. To play on a server of your own, put its
 address there ([how to run one](crates/brbbit-server/README.md)).
 
-## The game: tic-tac-toe with three marks
+## The games
+
+### Tic-tac-toe with three marks
 
 Each player holds at most three marks. When you place a fourth, your oldest
 mark leaves the board. The board never fills, so there is no draw: play goes on
@@ -93,6 +99,22 @@ until someone lines up their three.
 
 The mark that will leave on its owner's next move is drawn faint. It still
 holds its cell until that move is made.
+
+### Four in a row
+
+```
+ ·  ·  ·  ·  ·  ·  ·     bot · online
+ ·  ·  ·  ·  ·  ·  ·     easy · medium · hard
+ ·  ·  ·  ○  ·  ·  ·     tic-tac-toe · four in a row
+ ·  ·  ●  ○  ·  ·  ·
+ ·  ○  ●  ●  ○  ·  ·
+ ●  ○  ○  ●  ●  ·  ·
+```
+
+Seven columns, six high. Click anywhere on a column and your disc falls to
+its lowest free place: the pointer shows where it will land. The first to line
+up four of their own wins, along a row, up a column or on a diagonal. A board
+that fills with no such line is a draw.
 
 ## What it can do on your machine
 
@@ -102,8 +124,8 @@ is never handed what you ask Claude or what Claude answers: all it hears of
 your session is whether Claude is busy.
 
 Against the bot it sends nothing anywhere. To play against someone else it
-talks to one game server and sends it a room's code and your moves, with no name and
-no account. The server keeps the game in memory while you play, and sees your
+talks to one game server and sends it a room's code, which game and your
+moves, with no name and no account. The server keeps the game in memory while you play, and sees your
 IP address, as any server does, without writing it down.
 
 That is checked, not just promised: the project's CI fails if a change makes
@@ -112,7 +134,7 @@ details.
 
 ## Where it is going
 
-BRBbit is an early prototype: one game, in Claude Code. Next:
+BRBbit is an early prototype: two games, in Claude Code. Next:
 
 - More games.
 - Other coding agents, such as Pi and OpenCode.
@@ -154,9 +176,9 @@ things:
   allows, and each player's own engine checks what the server says before
   drawing it.
 
-The bot is a game-tree search (negamax with alpha-beta pruning). It reads two,
-three or ten moves ahead depending on the level and answers in a few
-milliseconds. No model is called.
+The bot is a game-tree search (negamax with alpha-beta pruning). It reads a
+few moves ahead, more at each level, and answers in a few milliseconds. No
+model is called.
 
 ## Build and test
 

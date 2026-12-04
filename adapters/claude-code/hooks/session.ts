@@ -22,7 +22,7 @@ export type Game = { match: Match; view: MatchView; effects: Effect[] }
 // Change the tag when what is stored changes shape: it declines what an
 // earlier version stored, which outlives a reload.
 const session = atom({ plugin: 'brbbit', key: 'session' } as const, null, {
-  shape: 'session-1',
+  shape: 'session-2',
 })
 
 // Cells the person pressed since `forgetMoves`. A module variable: a reload

@@ -68,6 +68,7 @@ impl State {
 impl Game for TicTacToe {
     const ID: &'static str = "tictactoe";
     const TITLE: &'static str = "Tic-Tac-Toe: three marks";
+    const WORD: &'static str = "tic-tac-toe";
     const PLAYERS: u8 = 2;
     const HAS_BOT: bool = true;
 
@@ -164,6 +165,7 @@ impl Game for TicTacToe {
                     ghost: (!is_over && owner.is_none()).then(|| Ghost {
                         glyph: GLYPHS[state.to_move as usize].into(),
                         tone: state.to_move,
+                        at: u16::from(cell),
                     }),
                 }
             })
@@ -430,6 +432,8 @@ mod tests {
         let view = TicTacToe::view(&play(&[4]));
         let ghost = view.board.cells[0].ghost.as_ref().unwrap();
         assert_eq!((ghost.glyph.as_str(), ghost.tone), ("O", 1));
+        // A mark stays on the cell it is put on.
+        assert_eq!(ghost.at, 0);
         // A taken cell would take nothing.
         assert!(view.board.cells[4].ghost.is_none());
     }

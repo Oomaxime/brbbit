@@ -79,8 +79,8 @@ pub struct Cell {
     pub highlight: bool,
     /// The action pressing this cell sends back, if pressing it does anything.
     pub action: Option<Value>,
-    /// What pressing the cell would put on it, for a host to hint at under
-    /// the pointer.
+    /// What pressing the cell would put on the board, for a host to hint at
+    /// while the cell is aimed at.
     pub ghost: Option<Ghost>,
 }
 
@@ -88,6 +88,10 @@ pub struct Cell {
 pub struct Ghost {
     pub glyph: String,
     pub tone: u8,
+    /// The cell it would stand on, by its place in [`Board::cells`]: the
+    /// cell pressed, or another where a piece does not stay where it is put,
+    /// as a disc dropped in a column falls to the lowest free place.
+    pub at: u16,
 }
 
 /// A game's rules. States and actions are plain data, so a host can store
@@ -95,6 +99,9 @@ pub struct Ghost {
 pub trait Game {
     const ID: &'static str;
     const TITLE: &'static str;
+    /// The game's name among the others, as a host shows it for a person to
+    /// choose: short, and written as a setting is.
+    const WORD: &'static str;
     const PLAYERS: u8;
     /// Whether [`Game::bot`] plays this game. A game without a bot is played
     /// between people only, and is offered no mode and no level.
@@ -128,6 +135,7 @@ pub trait Game {
 pub struct GameInfo {
     pub id: &'static str,
     pub title: &'static str,
+    pub word: &'static str,
     pub players: u8,
     pub has_bot: bool,
 }
@@ -172,6 +180,7 @@ impl<G: Game> DynGame for Erased<G> {
         GameInfo {
             id: G::ID,
             title: G::TITLE,
+            word: G::WORD,
             players: G::PLAYERS,
             has_bot: G::HAS_BOT,
         }

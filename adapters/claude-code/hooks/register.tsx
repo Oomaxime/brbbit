@@ -5,6 +5,9 @@
 // shows, what opens it, and which drawing puts it on screen. What a game is,
 // how it is played and what follows a move are the engine's (`./engine.ts`
 // loads it, `./session.ts` talks to it), so a new game needs no change here.
+// Which game is played is the engine's too: it puts the games beside the
+// board as one more line of words, and a click on one is a setting chosen,
+// like the level.
 //
 // Nothing opens by itself. While Claude works, one compact line in the band
 // offers a game: `[ play ]`, a button drawn as Claude Code draws its own and
@@ -24,8 +27,9 @@
 //
 // A game against someone else is played in a room that a server keeps
 // (`./room.ts`). The word `online` beside the board finds an opponent, anyone
-// who pressed it too; `/brb invite` opens a room and says its code, and
-// `/brb join` with the code takes the other seat. Someone is then at the
+// who pressed it too with the same game on their board; `/brb invite` opens a
+// room for that game and says its code, and `/brb join` with the code takes
+// the other seat. Someone is then at the
 // other end of the board, so it does not step aside the moment Claude is
 // done: the game being played goes on to its end, and the board steps aside
 // then. `bot`, or `/brb`, gives the seat up at any time.
@@ -136,11 +140,24 @@ const sayOf = (outcome: Outcome, code: string | null) => {
   if (outcome.why === 'already') {
     return 'A seat is already being taken. One moment.'
   }
+  // One side is older than the other, and only the newer has the game.
+  if (outcome.why === 'unknown') {
+    return code === null
+      ? 'The game server does not have this game yet.'
+      : `Room ${code} is for a game this version of BRBbit does not have. Update BRBbit to play it.`
+  }
 
   return outcome.why === 'busy'
     ? 'The game server is busy. Try again in a moment.'
     : 'The game server did not answer. Try again in a moment.'
 }
+
+/**
+ * The game to play against someone else, by its id: the one on the bot's
+ * board. Null before any board was opened, and the server then opens its
+ * first game.
+ */
+const gameOnBoard = async ($: EngineInterface) => (await gameIn($))?.view.game ?? null
 
 /** `/brb invite` and `/brb join`: a seat in a room, and the board with it. */
 const playWithFriend = async ($: EngineInterface, typed: string | null) => {
@@ -152,7 +169,15 @@ const playWithFriend = async ($: EngineInterface, typed: string | null) => {
     return "A room's code is six letters and digits, like K7QF2M."
   }
 
-  const outcome = code === null ? await openRoom($, server) : await joinRoom($, server, code)
+  let outcome: Outcome
+  if (code === null) {
+    // The room is for the game the person plays: the one in progress, else
+    // the one they last chose, which the engine knows and opens.
+    await readyGame($).catch(() => undefined)
+    outcome = await openRoom($, server, await gameOnBoard($))
+  } else {
+    outcome = await joinRoom($, server, code)
+  }
   if (outcome.ok) {
     // The seat is what keeps the board up from here.
     await update($, isOpenForTurn, () => false)
@@ -241,7 +266,7 @@ const act = async ($: EngineInterface, id: string) => {
     // Not the engine's to arrange: the mod finds a room, and the engine
     // draws what the server says of it.
     if (server !== null && (await roomIn($)) === null) {
-      const outcome = await meetOpponent($, server)
+      const outcome = await meetOpponent($, server, await gameOnBoard($))
       // A click that came while a seat was being taken is dropped in silence.
       if (!outcome.ok && outcome.why !== 'already') {
         $.ui.toast(sayOf(outcome, null))

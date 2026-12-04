@@ -7,8 +7,10 @@ prompt. Press it and a board opens in its place: you make a move, Claude keeps
 working, and when Claude is back the board steps aside, the game keeping its
 place for the next turn.
 
-The first game is tic-tac-toe where each player holds at most three marks:
+Two games so far. Tic-tac-toe where each player holds at most three marks:
 place a fourth and your oldest one leaves the board, so there is never a draw.
+And four in a row: drop a disc in one of seven columns, and line up four
+before the other side does.
 
 ## Install
 
@@ -23,12 +25,15 @@ In Claude Code, type this at the prompt:
 While Claude works, a button sits just above the prompt: `[ play ]`.
 Click it and the board opens in its place.
 
-- Click a free cell to play. The pointer shows the mark you would place.
-- Once you have clicked the board, the arrow keys move over the cells, Enter
-  plays, and `1` to `9` play a cell directly.
+- Click a free cell to play. The pointer shows the mark you would place, and
+  in four in a row where your disc would land.
+- Once you have clicked the board, the arrow keys move over the cells and
+  Enter plays; on the tic-tac-toe board `1` to `9` play a cell directly.
 - Click `easy`, `medium` or `hard` to change the bot's level.
-- Click `online` to play against someone else: whoever clicked it too. If
-  nobody is around, you are given back to the bot after half a minute.
+- Click `tic-tac-toe` or `four in a row` to change game.
+- Click `online` to play against someone else: whoever clicked it too, with
+  the same game on their board. If nobody is around, you are given back to
+  the bot after half a minute.
 - `/brb` opens or closes the board by hand, even while Claude is working.
 - `/brb off` takes the button away, and `/brb on` brings it back.
 
@@ -39,7 +44,8 @@ A game against someone is never cut short: when Claude is done, the board
 stays until that game is over.
 
 To play against a friend, type `/brb invite` and give them the code it
-answers; they type `/brb join` and the code. A game server keeps the room: the
+answers; they type `/brb join` and the code. The room is for the game on your
+board. A game server keeps the room: the
 project's own, unless you put another address in the mod's `Game server`
 option, or empty it to play against the bot only.
 
@@ -51,8 +57,8 @@ is never handed what you ask Claude or what Claude answers: all it hears of
 your session is whether Claude is busy.
 
 Against the bot it sends nothing anywhere. To play against someone else it
-talks to one game server and sends it a room's code and your moves, with no name and
-no account. The server keeps the game in memory while you play, and sees your
+talks to one game server and sends it a room's code, which game and your
+moves, with no name and no account. The server keeps the game in memory while you play, and sees your
 IP address, as any server does, without writing it down.
 
 The rules and the bot are in `hooks/engine.wasm`, a WebAssembly module with no
