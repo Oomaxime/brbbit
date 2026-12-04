@@ -19,7 +19,9 @@
 // The board is for that turn: it steps aside when Claude hands the turn back,
 // the game keeping its place, and the button brings it back at the next.
 // `/brb` opens a new game and closes the board, at once even while a turn
-// runs, and `/brb off` takes the button away.
+// runs, and `/brb off` takes the button away. `/brb play` brings the button
+// at once, for someone who wants it while Claude rests: it stays until it is
+// pressed or the next turn is over.
 //
 // Why the band: it is the one place by the prompt that takes keys. The room
 // beside the prompt takes clicks alone, and the status line under it takes
@@ -87,6 +89,13 @@ const isOpenedByHand = atom({ plugin: 'brbbit', key: 'isOpenedByHand' } as const
 const isOpenForTurn = atom({ plugin: 'brbbit', key: 'isOpenForTurn' } as const, false)
 /** Whether the game is offered at all; `/brb on` and `off` set it. */
 const isOffered = atom({ plugin: 'brbbit', key: 'isAuto' } as const, true)
+/**
+ * Whether the button was asked for, with `/brb play`. It then shows whatever
+ * Claude is doing, and whether or not the game is offered, until it is
+ * pressed or Claude next hands the turn back: asked for, it is no more of a
+ * fixture than the one that comes by itself.
+ */
+const isPlayAsked = atom({ plugin: 'brbbit', key: 'isPlayAsked' } as const, false)
 
 // Module variables: a hot reload starts them over, and Claude Code then says
 // again what the session is doing, which sets them right.
@@ -116,6 +125,7 @@ const isOnScreen = async ($: EngineInterface, isWorking: boolean) =>
 const close = async ($: EngineInterface) => {
   await update($, isOpenedByHand, () => false)
   await update($, isOpenForTurn, () => false)
+  await update($, isPlayAsked, () => false)
   await leaveRoom($)
 }
 
@@ -175,6 +185,7 @@ const playWithFriend = async ($: EngineInterface, typed: string | null) => {
     // The seat is what keeps the board up from here.
     await update($, isOpenForTurn, () => false)
     await update($, isOpenedByHand, () => false)
+    await update($, isPlayAsked, () => false)
   }
 
   return sayOf(outcome, code)
@@ -183,6 +194,7 @@ const playWithFriend = async ($: EngineInterface, typed: string | null) => {
 /** The button: brings the game back where it was left, or starts one. */
 const openFromButton = async ($: EngineInterface) => {
   await readyGame($)
+  await update($, isPlayAsked, () => false)
   // Pressed while Claude works, the board is for that turn. Pressed as the
   // turn ended, it stays, as one opened with `/brb` does.
   if (isTurnRunning) {
@@ -211,6 +223,16 @@ const runCommand = async ($: EngineInterface, e: CommandRunInput) => {
     )
   }
 
+  if (asked === 'play') {
+    // The board has the button's place: there is nothing to bring.
+    if (await isOnScreen($, isTurnRunning)) {
+      return say('The board is open. /brb closes it.')
+    }
+    await update($, isPlayAsked, () => true)
+
+    return say('The play button is above the prompt. Click it to open the board.')
+  }
+
   const [verb, typed] = asked.split(/\s+/)
   if (verb === 'invite' && typed === undefined) {
     return say(await playWithFriend($, null))
@@ -229,6 +251,7 @@ const runCommand = async ($: EngineInterface, e: CommandRunInput) => {
   await leaveRoom($)
   await openGame($)
   await update($, isOpenedByHand, () => true)
+  await update($, isPlayAsked, () => false)
 
   return say(
     (await read($, isOffered))
@@ -280,7 +303,7 @@ export const register: Register = on => {
       name: 'brb',
       aliases: ['brbbit'],
       description: 'A quick game above the prompt while Claude works: open or close it',
-      argumentHint: '[on|off|invite|join CODE]',
+      argumentHint: '[on|off|play|invite|join CODE]',
       // Typed while Claude works, it runs at once: that is when the game is for.
       immediate: true,
     })
@@ -334,6 +357,10 @@ export const register: Register = on => {
   on('session.state', async ($, e, next) => {
     const wasIdle = isIdle
     isIdle = e.status === 'idle'
+    // A button that was asked for goes with the turn, as the other does.
+    if (isIdle && !wasIdle) {
+      await update($, isPlayAsked, () => false)
+    }
 
     if (!isIdle) {
       if (wasIdle) {
@@ -382,8 +409,10 @@ export const register: Register = on => {
     }
 
     if (now === null || !(await isOnScreen($, isTurnRunning))) {
-      // No board. While a turn runs, the button has the board's place.
-      if (!isTurnRunning || !(await read($, isOffered))) {
+      // No board. While a turn runs, the button has the board's place, and
+      // at any time once it was asked for.
+      const isOfferedNow = isTurnRunning && (await read($, isOffered))
+      if (!isOfferedNow && !(await read($, isPlayAsked))) {
         return next(e)
       }
 

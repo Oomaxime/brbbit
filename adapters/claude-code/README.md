@@ -36,6 +36,7 @@ Click it and the board opens in its place.
   the bot after half a minute.
 - `/brb` opens or closes the board by hand, even while Claude is working.
 - `/brb off` takes the button away, and `/brb on` brings it back.
+- `/brb play` brings the button at once, whatever Claude is doing.
 
 A finished game starts the next one by itself, and the first move changes
 hands with every game.

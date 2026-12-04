@@ -40,6 +40,8 @@ declare module 'claude-code' {
       isOpenForTurn: boolean
       /** Whether the game is offered at all; `/brb on` and `off` set it. */
       isAuto: boolean
+      /** Whether the button was asked for with `/brb play`, and not yet pressed. */
+      isPlayAsked: boolean
     }
   }
 }
