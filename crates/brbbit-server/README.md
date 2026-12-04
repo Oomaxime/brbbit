@@ -28,9 +28,10 @@ runs in a few megabytes of memory.
 | `PORT` | The port to listen on. 8787 without it. |
 | `BRBBIT_ADDRESS_HEADER` | The header in which the proxy in front of the server names the address a request came from, such as `x-real-ip`. Set it only where every request comes through that proxy: anyone reaching the server directly could write what they like in it. Unset, the address is the connection's. |
 
-To play on your own server, set BRBbit's `Game server` option to its address.
-The mod sends a seat's key over https only, or to a server on the same
-machine.
+The mod plays on the project's server, whose address is written in
+`adapters/claude-code/hooks/room.ts` (`SERVER`). To play on your own, change
+it there in your copy of the mod. Put the server behind https: a seat's key
+is all that keeps the seat.
 
 ## The routes
 

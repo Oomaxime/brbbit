@@ -65,7 +65,7 @@ import {
   openRoom,
   pressInRoom,
   roomIn,
-  serverFrom,
+  SERVER,
   watchRoom,
 } from './room'
 import type { Outcome } from './room'
@@ -78,7 +78,6 @@ import {
   openGame,
   pressCell,
   rearm,
-  setOnline,
 } from './session'
 
 // The board shows for either of two reasons: it was opened to stay, or it was
@@ -97,9 +96,6 @@ let isIdle = true
  * is told, and nothing else here is.
  */
 let isTurnRunning = false
-/** The server rooms are kept on, from the mod's options; null where none is set. */
-let server: string | null = null
-
 /**
  * Whether the board is on screen, given whether a turn is running: opened to
  * stay it always is; opened for a turn, only while one runs. With nothing but
@@ -161,9 +157,6 @@ const gameOnBoard = async ($: EngineInterface) => (await gameIn($))?.view.game ?
 
 /** `/brb invite` and `/brb join`: a seat in a room, and the board with it. */
 const playWithFriend = async ($: EngineInterface, typed: string | null) => {
-  if (server === null) {
-    return "Playing with a friend needs a game server, and none is set in BRBbit's options."
-  }
   const code = typed === null ? null : codeFrom(typed)
   if (typed !== null && code === null) {
     return "A room's code is six letters and digits, like K7QF2M."
@@ -174,9 +167,9 @@ const playWithFriend = async ($: EngineInterface, typed: string | null) => {
     // The room is for the game the person plays: the one in progress, else
     // the one they last chose, which the engine knows and opens.
     await readyGame($).catch(() => undefined)
-    outcome = await openRoom($, server, await gameOnBoard($))
+    outcome = await openRoom($, SERVER, await gameOnBoard($))
   } else {
-    outcome = await joinRoom($, server, code)
+    outcome = await joinRoom($, SERVER, code)
   }
   if (outcome.ok) {
     // The seat is what keeps the board up from here.
@@ -265,8 +258,8 @@ const act = async ($: EngineInterface, id: string) => {
   } else if (id === 'set:mode:online') {
     // Not the engine's to arrange: the mod finds a room, and the engine
     // draws what the server says of it.
-    if (server !== null && (await roomIn($)) === null) {
-      const outcome = await meetOpponent($, server, await gameOnBoard($))
+    if ((await roomIn($)) === null) {
+      const outcome = await meetOpponent($, SERVER, await gameOnBoard($))
       // A click that came while a seat was being taken is dropped in silence.
       if (!outcome.ok && outcome.why !== 'already') {
         $.ui.toast(sayOf(outcome, null))
@@ -281,10 +274,7 @@ const act = async ($: EngineInterface, id: string) => {
   }
 }
 
-export const register: Register = (on, options) => {
-  server = serverFrom(options.server)
-  setOnline(server !== null)
-
+export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'brb',

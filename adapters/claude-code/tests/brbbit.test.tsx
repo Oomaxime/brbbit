@@ -3,7 +3,7 @@ import type { On } from 'claude-code'
 
 import { layoutOf, whereIs } from '../hooks/layout'
 import type { MatchView } from '../hooks/protocol'
-import { codeFrom, serverFrom } from '../hooks/room'
+import { codeFrom, SERVER } from '../hooks/room'
 
 const BAND = {
   plugin: 'brbbit',
@@ -363,16 +363,19 @@ test('a click on a game opens it, and a disc lands at the foot of the column pre
   expect((await word('four in a row'))?.bold).toBeFalsy()
   expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level', 'game'])
 
-  // A click on the other opens it at once: seven columns of six, a line a
-  // row and no rule between them, so that it stands no taller than the first.
+  // A click on the other opens it at once: seven columns of six, ruled
+  // apart, with a line a row and no rule between the rows, which would make
+  // it thirteen lines tall.
   await click('set:game:fourinarow')
   expect((await word('four in a row'))?.bold).toBe(true)
   expect((await word('tic-tac-toe'))?.bold).toBeFalsy()
   const view = await viewOf(ui)
   expect([view.game, view.board.rows, view.board.cols]).toEqual(['fourinarow', 6, 7])
-  expect(layoutOf(view, { hover: null, cursor: null }).length).toBe(6)
-  expect((await ui.find({ type: 'Client' }))?.props.height).toBe(6)
-  expect(await ui.find({ in: 'board', type: 'Text', text: /[┼│╷╵]/ })).toBeUndefined()
+  expect(layoutOf(view, { hover: null, cursor: null }).length).toBe(8)
+  expect((await ui.find({ type: 'Client' }))?.props.height).toBe(8)
+  expect(await ui.find({ in: 'board', type: 'Text', text: /[┼─]/ })).toBeUndefined()
+  expect(await lineOf(ui, 0, { hover: null, cursor: null })).toMatch(/^    ╷   ╷   ╷   ╷   ╷   ╷    /)
+  expect(await lineOf(ui, 7, { hover: null, cursor: null })).toMatch(/^    ╵   ╵   ╵   ╵   ╵   ╵    /)
   // The level is the person's, whatever the game.
   expect((await word('medium'))?.bold).toBe(true)
 
@@ -382,8 +385,8 @@ test('a click on a game opens it, and a disc lands at the foot of the column pre
   expect(await drawn('●')).toMatchObject({ color: 'claude' })
   expect((await drawn('●'))?.bold).toBeFalsy()
   const aimed = { hover: 'cell:3', cursor: null }
-  expect(await lineOf(ui, 0, aimed)).toMatch(/^ ·  ·  ·  ·  ·  ·  · /)
-  expect(await lineOf(ui, 5, aimed)).toMatch(/^ ·  ·  ·  ●  ·  ·  · /)
+  expect(await lineOf(ui, 1, aimed)).toMatch(/^  · │ · │ · │ · │ · │ · │ ·  /)
+  expect(await lineOf(ui, 6, aimed)).toMatch(/^  · │ · │ · │ ● │ · │ · │ ·  /)
 
   // A click there drops it, and the bot answers after its pause.
   await click('cell:3')
@@ -424,7 +427,9 @@ test('on a tall board the arrows walk the columns, and Enter drops the disc', as
   // The first arrow lands in the middle column: the disc shows at its foot.
   await ui.key({ key: 'down' })
   expect((await drawn('●'))?.bold).toBeFalsy()
-  expect(await lineOf(ui, 5, { hover: null, cursor: 24 })).toMatch(/^ ·  ·  ·  ●  ·  ·  · /)
+  expect(await lineOf(ui, 6, { hover: null, cursor: 24 })).toMatch(
+    /^  · │ · │ · │ ● │ · │ · │ ·  /,
+  )
   // One to the right, and Enter: it drops in the next column.
   await ui.key({ key: 'right' })
   await ui.key({ key: 'return' })
@@ -681,12 +686,13 @@ test('where the mod cannot draw the board itself, the cells and words are button
   expect((await ui.find({ key: 'level-hard' }))?.props.label).toBe('hard, selected')
   await ui.unmount()
 
-  // A tall board is drawn a line a row here too, and a press on any free
-  // cell of a column drops a disc at its foot.
+  // A tall board is drawn a line a row here too, its columns ruled apart,
+  // and a press on any free cell of a column drops a disc at its foot.
   const tall = await $.ui.mount({ ...BAND, surface: 'vscode' })
   await tall.press({ key: 'game-fourinarow' })
   expect((await tall.find({ key: 'game-fourinarow' }))?.props.label).toBe('four in a row, selected')
-  expect(await tall.find({ type: 'Text', text: /[┼│]/ })).toBeUndefined()
+  expect(await tall.find({ type: 'Text', text: /┼/ })).toBeUndefined()
+  expect(await tall.find({ type: 'Text', text: /^│$/ })).toBeDefined()
   expect(await tall.find({ key: 'cell-41' })).toBeDefined()
   await tall.press({ key: 'cell-3' })
   expect(await tall.find(mark('●'))).toBeDefined()
@@ -829,8 +835,8 @@ test('the profile is kept whole, and a newer one from another session is left al
 // ---------------------------------------------------------------------------
 // Against a friend: a room on a game server (`hooks/room.ts`).
 
-const SERVER = 'https://play.example'
-const WITH_SERVER = { options: { server: SERVER } } as const
+// The mod reaches one address, its own (`SERVER` in `hooks/room.ts`), and a
+// stand-in answers there: no test reaches the network.
 const KEYS = ['0123456789abcdef0123456789abcdef', 'fedcba9876543210fedcba9876543210'] as const
 
 type Kept = {
@@ -1038,7 +1044,7 @@ const noteOn = async (ui: Drawing) => (await viewOf(ui)).message?.text ?? null
 const pressable = async (ui: Drawing) =>
   (await viewOf(ui)).board.cells.filter(cell => cell.action != null).length
 
-test('invite opens a room, and each move reaches the other side', WITH_SERVER, async ($, on) => {
+test('invite opens a room, and each move reaches the other side', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1104,7 +1110,7 @@ test('invite opens a room, and each move reaches the other side', WITH_SERVER, a
   await ui.unmount()
 })
 
-test('join takes the other seat, and what goes wrong is said plainly', WITH_SERVER, async ($, on) => {
+test('join takes the other seat, and what goes wrong is said plainly', async ($, on) => {
   world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1169,58 +1175,36 @@ test('join takes the other seat, and what goes wrong is said plainly', WITH_SERV
   await ui.unmount()
 })
 
-test('with no server set, nothing reaches the network', { options: { server: '' } }, async ($, on) => {
+test('against the bot, nothing reaches the network', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...WORKING, surface: 'terminal' })
 
-  expect(await brb($, 'invite')).toBe(
-    "Playing with a friend needs a game server, and none is set in BRBbit's options.",
-  )
-  expect(await brb($, 'join K7QF2M')).toBe(
-    "Playing with a friend needs a game server, and none is set in BRBbit's options.",
-  )
-  // And the board does not offer what it cannot do: no modes, the level and
-  // the games alone.
+  // The board offers a game against someone, and asks nobody anything until
+  // that is asked for: opening it, changing level or game, a whole game
+  // against the bot and a long wait are not one request.
   await $.command.run(BRB)
-  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['level', 'game'])
-  await $.command.run(BRB)
-  // A whole game against the bot, and a long wait: not one request.
-  await $.command.run(BRB)
+  expect((await viewOf(ui)).settings.map(setting => setting.id)).toEqual(['mode', 'level', 'game'])
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:level:hard')) })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:game:fourinarow')) })
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'set:game:tictactoe')) })
   await playOut(ui, clock)
   await clock.advance(120_000)
   expect(server.sent).toEqual([])
   await ui.unmount()
 })
 
-test('a key is sent only where it is safe to send one', () => {
-  expect(serverFrom('https://play.example')).toBe('https://play.example')
-  expect(serverFrom(' https://play.example:8443/ ')).toBe('https://play.example:8443')
-  // This machine alone, for someone trying their own server.
-  expect(serverFrom('http://127.0.0.1:8787')).toBe('http://127.0.0.1:8787')
-  expect(serverFrom('http://localhost:8787')).toBe('http://localhost:8787')
-  for (const refused of [
-    '',
-    undefined,
-    7,
-    'play.example',
-    'http://play.example',
-    'http://127.0.0.1.evil.example',
-    'https://user@play.example',
-    'https://play.example/path',
-    'https://play.example?x=1',
-    'ftp://play.example',
-  ]) {
-    expect(serverFrom(refused)).toBeNull()
-  }
+test('the one address the mod reaches is a safe one to send a key to', () => {
+  // Over https, to a host alone: no path, no name before it, nothing after.
+  expect(SERVER).toMatch(/^https:\/\/[a-z0-9.-]+$/)
   expect(codeFrom(' k7qf2m ')).toBe('K7QF2M')
   for (const refused of ['', 'K7QF2', 'K7QF2MM', 'K7QF2O', 'K7Q F2M']) {
     expect(codeFrom(refused)).toBeNull()
   }
 })
 
-test('what the server says is checked before it is drawn', WITH_SERVER, async ($, on) => {
+test('what the server says is checked before it is drawn', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1265,7 +1249,7 @@ test('what the server says is checked before it is drawn', WITH_SERVER, async ($
   await ui.unmount()
 })
 
-test('a room that closes takes the board with it, and a silent server is asked less often', WITH_SERVER, async ($, on) => {
+test('a room that closes takes the board with it, and a silent server is asked less often', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   const server = gameServer(on)
@@ -1300,7 +1284,7 @@ test('a room that closes takes the board with it, and a silent server is asked l
   await ui.unmount()
 })
 
-test('a reload keeps the seat and goes on asking about its room', WITH_SERVER, async ($, on) => {
+test('a reload keeps the seat and goes on asking about its room', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1319,7 +1303,7 @@ test('a reload keeps the seat and goes on asking about its room', WITH_SERVER, a
   await ui.unmount()
 })
 
-test('a click on online finds an opponent, or gives up after half a minute', WITH_SERVER, async ($, on) => {
+test('a click on online finds an opponent, or gives up after half a minute', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   const server = gameServer(on)
@@ -1381,7 +1365,7 @@ test('a click on online finds an opponent, or gives up after half a minute', WIT
   await ui.unmount()
 })
 
-test('online and an invitation are for the game on the board', WITH_SERVER, async ($, on) => {
+test('online and an invitation are for the game on the board', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1434,7 +1418,7 @@ test('online and an invitation are for the game on the board', WITH_SERVER, asyn
   await ui.unmount()
 })
 
-test('an invitation typed before any board was opened is for the game last chosen', WITH_SERVER, async ($, on) => {
+test('an invitation typed before any board was opened is for the game last chosen', async ($, on) => {
   world(on, { profile: { mode: 'bot', level: 'medium', game: 'fourinarow', scores: {} } })
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1452,7 +1436,7 @@ test('an invitation typed before any board was opened is for the game last chose
   await ui.unmount()
 })
 
-test('a server that does not answer the click is said so, and the bot stays', WITH_SERVER, async ($, on) => {
+test('a server that does not answer the click is said so, and the bot stays', async ($, on) => {
   const toasts: string[] = []
   world(on, {}, toasts)
   const server = gameServer(on)
@@ -1467,7 +1451,7 @@ test('a server that does not answer the click is said so, and the bot stays', WI
   await ui.unmount()
 })
 
-test('a move the server does not take changes nothing, and can be made again', WITH_SERVER, async ($, on) => {
+test('a move the server does not take changes nothing, and can be made again', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1502,7 +1486,7 @@ test('a move the server does not take changes nothing, and can be made again', W
   await ui.unmount()
 })
 
-test('three presses at once ask for one seat, and each asking has a ticket of its own', WITH_SERVER, async ($, on) => {
+test('three presses at once ask for one seat, and each asking has a ticket of its own', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1540,7 +1524,7 @@ test('three presses at once ask for one seat, and each asking has a ticket of it
   await ui.unmount()
 })
 
-test('an opponent met by chance who has gone is not waited for', WITH_SERVER, async ($, on) => {
+test('an opponent met by chance who has gone is not waited for', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   const server = gameServer(on)
@@ -1580,7 +1564,7 @@ test('an opponent met by chance who has gone is not waited for', WITH_SERVER, as
   await ui.unmount()
 })
 
-test('drawn with Buttons, a press means what it means on the mod\'s own drawing', WITH_SERVER, async ($, on) => {
+test('drawn with Buttons, a press means what it means on the mod\'s own drawing', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
@@ -1615,7 +1599,7 @@ test('drawn with Buttons, a press means what it means on the mod\'s own drawing'
   await ui.unmount()
 })
 
-test('when Claude is done, a game against someone goes on to its end, and the board steps aside then', WITH_SERVER, async ($, on) => {
+test('when Claude is done, a game against someone goes on to its end, and the board steps aside then', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   const server = gameServer(on)
@@ -1664,7 +1648,7 @@ test('when Claude is done, a game against someone goes on to its end, and the bo
   await ui.unmount()
 })
 
-test('with Claude back at work before the game ends, the room goes on', WITH_SERVER, async ($, on) => {
+test('with Claude back at work before the game ends, the room goes on', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1692,7 +1676,7 @@ test('with Claude back at work before the game ends, the room goes on', WITH_SER
   await ui.unmount()
 })
 
-test('when Claude is done, looking for an opponent stops, and a friend is still expected', WITH_SERVER, async ($, on) => {
+test('when Claude is done, looking for an opponent stops, and a friend is still expected', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   const server = gameServer(on)
@@ -1729,7 +1713,7 @@ test('when Claude is done, looking for an opponent stops, and a friend is still 
   await ui.unmount()
 })
 
-test('a board opened while Claude rests is not closed by the end of a game', WITH_SERVER, async ($, on) => {
+test('a board opened while Claude rests is not closed by the end of a game', async ($, on) => {
   const clock = world(on)
   const server = gameServer(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -1751,7 +1735,7 @@ test('a board opened while Claude rests is not closed by the end of a game', WIT
   await ui.unmount()
 })
 
-test('when the other gives their seat up, the bot takes their place at once', WITH_SERVER, async ($, on) => {
+test('when the other gives their seat up, the bot takes their place at once', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   const server = gameServer(on)

@@ -136,9 +136,10 @@ game can count on:
   what a press on it would place and on which cell (`ghost.at`): a disc
   dropped in a column shows at its foot, wherever the pointer is on the
   column.
-- **A board of any height is drawn.** The mod rules a board of three rows,
-  and draws a taller one bare, a line a row, so that it stays the height the
-  band above the prompt can give (`isRuled` in `hooks/layout.ts`).
+- **A board of any height is drawn.** The mod rules a board of three rows
+  both ways. A taller one keeps the rules between its columns and has none
+  between its rows, a line a row, so that six rows take eight lines above the
+  prompt and not thirteen (`hasRowRules` in `hooks/layout.ts`).
 
 What is not there yet, because no game has needed it:
 
@@ -232,10 +233,12 @@ against a friend. Keep it there. Two rules hold for anything that crosses it:
   produced and writes every word of the view itself. A new field in what the
   server says is a new thing for the engine to check, not for the mod to show.
 
-To try a change to online play, run the server on your machine, set BRBbit's
-`Game server` option to `http://127.0.0.1:8787` in `/config`, and open two
-sessions with `claude --plugin-dir adapters/claude-code`: `/brb invite` in
-one, `/brb join` and the code in the other.
+To try a change to online play, run the server on your machine, change
+`SERVER` in `hooks/room.ts` to `http://127.0.0.1:8787` for the time of the
+try, and open two sessions with `claude --plugin-dir adapters/claude-code`:
+`/brb invite` in one, `/brb join` and the code in the other. The address is
+not an option of the mod: someone who installs a game has none to choose. A
+test fails if another than an https address is left there.
 
 ### Trying someone else's change
 

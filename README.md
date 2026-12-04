@@ -82,12 +82,9 @@ A game against someone is never cut short. When Claude is done the board
 stays until the game being played is over, shows who won, and steps aside
 then. When the other player leaves, you are given back to the bot at once.
 
-Online or with a friend, a game server keeps the room and checks every move.
-BRBbit comes set to the project's own, and asks it nothing until you click
-`online` or type one of those two commands.
-To play against the bot only, empty the `Game server` option in `/config`:
-BRBbit then cannot reach the network. To play on a server of your own, put its
-address there ([how to run one](crates/brbbit-server/README.md)).
+Online or with a friend, the project's game server keeps the room and checks
+every move. There is nothing to set up, and BRBbit asks it nothing until you
+click `online` or type one of those two commands.
 
 ## The games
 
@@ -103,12 +100,14 @@ holds its cell until that move is made.
 ### Four in a row
 
 ```
- ·  ·  ·  ·  ·  ·  ·     bot · online
- ·  ·  ·  ·  ·  ·  ·     easy · medium · hard
- ·  ·  ·  ○  ·  ·  ·     tic-tac-toe · four in a row
- ·  ·  ●  ○  ·  ·  ·
- ·  ○  ●  ●  ○  ·  ·
- ●  ○  ○  ●  ●  ·  ·
+    ╷   ╷   ╷   ╷   ╷   ╷
+  · │ · │ · │ · │ · │ · │ ·      bot · online
+  · │ · │ · │ · │ · │ · │ ·      easy · medium · hard
+  · │ · │ · │ ○ │ · │ · │ ·      tic-tac-toe · four in a row
+  · │ · │ ● │ ○ │ · │ · │ ·
+  · │ ○ │ ● │ ● │ ○ │ · │ ·
+  ● │ ○ │ ○ │ ● │ ● │ · │ ·
+    ╵   ╵   ╵   ╵   ╵   ╵
 ```
 
 Seven columns, six high. Click anywhere on a column and your disc falls to

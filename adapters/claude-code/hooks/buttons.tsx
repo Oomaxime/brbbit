@@ -9,7 +9,7 @@
 
 import type { EngineInterface, RenderInput } from 'claude-code'
 
-import { isRuled, middleOf } from './layout'
+import { hasRowRules, middleOf } from './layout'
 import type { MatchView } from './protocol'
 import { toneOf } from './theme'
 
@@ -64,15 +64,16 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
     )
   }
 
-  // A tall board has no rules, here as on the mod's own drawing: a line a row.
-  const hasRules = isRuled(view.board)
+  // A tall board has rules between its columns alone, here as on the mod's
+  // own drawing: a line a row.
+  const isRuledByRow = hasRowRules(view.board)
   const rule = Array.from({ length: cols }, () => '───').join('┼')
   const columns = Array.from({ length: cols }, (_, column) => column)
   const lines = Array.from({ length: rows }, (_, row) => row).flatMap(row => [
-    ...(hasRules && row > 0 ? [<Text dimColor>{rule}</Text>] : []),
+    ...(isRuledByRow && row > 0 ? [<Text dimColor>{rule}</Text>] : []),
     <Box>
       {columns.flatMap(column => [
-        ...(hasRules && column > 0 ? [<Text dimColor>│</Text>] : []),
+        ...(column > 0 ? [<Text dimColor>│</Text>] : []),
         cellOf(row * cols + column),
       ])}
     </Box>,
