@@ -148,7 +148,8 @@ BRBbit is an early prototype: two games, in Claude Code. Next:
 Ideas, bug reports, new games and adapters for other coding agents are all
 welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to get a change merged,
 step by step. Work lands on the `develop` branch; `main` holds what people
-install.
+install. Why BRBbit is built the way it is, one decision a page, is in the
+[decision records](docs/adr/README.md).
 
 ## How it is built
 
