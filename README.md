@@ -50,8 +50,9 @@ prompt:
 ```
 
 Click it and the board opens in its place. The board closes when Claude hands
-the turn back, and at the next turn the button brings your game back where you
-left it.
+the turn back. If you were in the middle of a game, it comes back by itself at
+the next turn, where you left it; otherwise the button does. `/brb` closes the
+board for good.
 
 - Click a free cell to play. The pointer shows the mark you would place.
 - Once you have clicked the board, the arrow keys move over the cells and

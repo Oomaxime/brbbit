@@ -17,7 +17,9 @@
 // place to the board.
 //
 // The board is for that turn: it steps aside when Claude hands the turn back,
-// the game keeping its place, and the button brings it back at the next.
+// the game keeping its place. A game the person is in the middle of comes
+// back by itself with the next turn; otherwise the button does, and brings
+// the game back when pressed.
 // `/brb` opens a new game and closes the board, at once even while a turn
 // runs, and `/brb off` takes the button away. `/brb play` brings the button
 // at once, for someone who wants it while Claude rests: it stays until it is
@@ -70,6 +72,7 @@ import {
   SERVER,
   watchRoom,
 } from './room'
+import type { MatchView } from './protocol'
 import type { Outcome } from './room'
 import { readyGame, showBot } from './shown'
 import {
@@ -116,6 +119,19 @@ const isOnScreen = async ($: EngineInterface, isWorking: boolean) =>
   (await read($, isOpenedByHand)) ||
   (isWorking && (await read($, isOpenForTurn))) ||
   (await roomIn($)) !== null
+
+/**
+ * Whether the person is in the middle of this game: it is not over, and they
+ * have played in it. Two pieces on the board are a move of each side. One
+ * alone is theirs where no cell can be pressed, the bot being about to
+ * answer; where one can, the bot opened and they have not played yet.
+ */
+const isUnderway = (view: MatchView) => {
+  const pieces = view.board.cells.filter(cell => cell.glyph !== '').length
+  const isTheirMove = view.board.cells.some(cell => cell.action !== null)
+
+  return !view.isOver && (pieces >= 2 || (pieces === 1 && !isTheirMove))
+}
 
 /**
  * Takes the board off the screen, whichever way it came to be there. A seat
@@ -369,7 +385,11 @@ export const register: Register = on => {
         await goOnPlaying($)
       }
     } else if (!(await read($, isOffered))) {
-      // With the button taken away, the board is the person's to close.
+      // With the button taken away, the board is the person's to close: one
+      // opened to stay stays. One opened for the turn went with the turn,
+      // and comes back with the next as it does below.
+      const now = await gameIn($)
+      await update($, isOpenForTurn, was => was && now !== null && isUnderway(now.view))
     } else if ((await roomIn($)) !== null) {
       // Claude has handed everything back, and someone is at the other end
       // of the board: the game is not cut short. It goes on to its end, and
@@ -380,17 +400,26 @@ export const register: Register = on => {
       await finishAfterThisGame($)
     } else {
       // Claude has handed everything back: the board steps aside, the game
-      // stays. That is worth a word only to someone who was in the middle of
-      // one.
+      // stays. A game the person is in the middle of comes back by itself
+      // with the next turn: it stays open for the turn, and there is none
+      // for now. Any other waits behind the button, as a board nobody has
+      // touched does, and one the person closed.
       //
       // Whether the turn was still running a moment ago is not asked: the
       // band may have heard of its end before this hook did.
       const wasUp = await isOnScreen($, true)
       const now = await gameIn($)
+      const comesBack = wasUp && now !== null && isUnderway(now.view)
 
       await close($)
-      if (wasUp && movesPlayed() > 0 && now !== null && !now.view.isOver) {
-        $.ui.toast('Claude is done. Your game keeps its place.')
+      await update($, isOpenForTurn, () => comesBack)
+      // Worth a word only to someone who played during this turn, and once.
+      if (!wasIdle && wasUp && movesPlayed() > 0 && now !== null && !now.view.isOver) {
+        $.ui.toast(
+          comesBack
+            ? 'Claude is done. Your game comes back with the next turn.'
+            : 'Claude is done. Your game keeps its place.',
+        )
       }
     }
 
