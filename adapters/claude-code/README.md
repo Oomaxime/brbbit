@@ -23,7 +23,9 @@ In Claude Code, type this at the prompt:
 ## Play
 
 While Claude works, a button sits just above the prompt: `[ play ]`.
-Click it and the board opens in its place.
+Click it and the board opens in its place. It closes when Claude hands the
+turn back, and a game you were in the middle of comes back by itself at the
+next turn.
 
 - Click a free cell to play. The pointer shows the mark you would place, and
   in four in a row where your disc would land.

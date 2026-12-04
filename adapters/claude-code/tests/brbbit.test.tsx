@@ -490,7 +490,7 @@ test('what an earlier session kept is found again', async ($, on) => {
   await ui.unmount()
 })
 
-test('nothing opens by itself: a button comes with the turn, and a press opens the board for that turn', async ($, on) => {
+test('nothing opens unasked: a button comes with the turn, and a press opens the board for that turn', async ($, on) => {
   const toasts: string[] = []
   const clock = world(on, {}, toasts)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -518,19 +518,78 @@ test('nothing opens by itself: a button comes with the turn, and a press opens t
   expect(await drawn(ui)).toBe('board')
 
   // Claude hands the turn back: the board steps aside, and someone in the
-  // middle of a game is told where it went.
+  // middle of a game is told that it will be back.
   await ui.redraw(BAND.props)
   await $.session.state({ status: 'idle' })
   expect(await drawn(ui)).toBeUndefined()
-  expect(toasts).toEqual(['Claude is done. Your game keeps its place.'])
+  expect(toasts).toEqual(['Claude is done. Your game comes back with the next turn.'])
 
-  // The next turn offers the game again, and does not open it.
+  // The next turn brings it back by itself, where it was left: no button to
+  // press in the middle of a game.
   await $.session.state({ status: 'busy' })
   await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('board')
+  expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
+  await ui.unmount()
+})
+
+test('only a game the person is in the middle of comes back by itself', async ($, on) => {
+  const toasts: string[] = []
+  const clock = world(on, {}, toasts)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const turn = async () => {
+    await $.session.state({ status: 'busy' })
+    await ui.redraw(WORKING.props)
+  }
+  const done = async () => {
+    await ui.redraw(BAND.props)
+    await $.session.state({ status: 'idle' })
+  }
+
+  // A board opened and not touched is no game yet: the button is back at the
+  // next turn, and nobody is told anything.
+  await turn()
+  await ui.pointer(PRESS)
+  expect(await drawn(ui)).toBe('board')
+  await done()
+  await turn()
   expect(await drawn(ui)).toBe('play')
-  // Pressed, it is the game where it was left.
+  expect(toasts).toEqual([])
+
+  // One move, and the turn ends before the bot has answered: the game is
+  // theirs all the same, and comes back.
+  await ui.pointer(PRESS)
+  await ui.pointer({ type: 'down', button: 'left', ...(await at(ui, 'cell:4')) })
+  await done()
+  await turn()
+  expect(await drawn(ui)).toBe('board')
+  await clock.advance(1000)
+  expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
+
+  // A turn during which they do not play changes nothing: it is still their
+  // game, and it is back at the one after. Nothing is said a second time.
+  await done()
+  await turn()
+  expect(await drawn(ui)).toBe('board')
+  expect(toasts).toEqual(['Claude is done. Your game comes back with the next turn.'])
+
+  // Closed by hand, it stays closed: the button has its place for the rest
+  // of the turn and at the next, and brings the game back when pressed.
+  await $.command.run(BRB)
+  expect(await drawn(ui)).toBe('play')
+  await done()
+  await turn()
+  expect(await drawn(ui)).toBe('play')
   await ui.pointer(PRESS)
   expect(tally(await marksOn(ui))).toBe('1 X, 1 O')
+
+  // A game that is over is not one to come back to.
+  await playOut(ui, clock)
+  expect((await viewOf(ui)).isOver).toBe(true)
+  await done()
+  await turn()
+  expect(await drawn(ui)).toBe('play')
   await ui.unmount()
 })
 
