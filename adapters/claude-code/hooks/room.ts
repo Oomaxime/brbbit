@@ -2,8 +2,9 @@
 //
 // A server keeps the room and is the referee (crates/brbbit-server). This is
 // the one file of the mod that reaches the network, and all it ever sends is
-// a room's code, the seat's key, a move, and a random ticket with each
-// request for a seat. Nothing of the session goes with them: the mod is never handed the conversation, so it has none to send.
+// a room's code, the seat's key, a move, and with each request for a seat
+// which game it is for and a random ticket. Nothing of the session goes with
+// them: the mod is never handed the conversation, so it has none to send.
 //
 // What the server answers is not drawn. It is handed to the engine, which
 // refuses what the rules could not have produced and writes the view itself
@@ -37,7 +38,9 @@ export type Seat = {
 export type Outcome =
   | { ok: true; code: string }
   // `already`: a seat is being asked for, and this asking was dropped.
-  | { ok: false; why: 'missing' | 'full' | 'busy' | 'unreachable' | 'already' }
+  // `unknown`: the game is one that the server, or this engine, does not
+  // have: one of the two is older than the other.
+  | { ok: false; why: 'missing' | 'full' | 'busy' | 'unreachable' | 'already' | 'unknown' }
 
 const seat = atom({ plugin: 'brbbit', key: 'room' } as const, null, { shape: 'room-1' })
 
@@ -63,6 +66,8 @@ const LONGEST_ANSWER = 16_384
 
 const CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/
 const KEY = /^[0-9a-f]{32}$/
+// A game's id, as the engine writes one. Nothing else is sent as a game.
+const GAME = /^[a-z0-9]{1,32}$/
 
 // Which watch is the live one. A module variable: a reload starts it over,
 // and `watchRoom` starts a new watch, which the old one's waits then find.
@@ -246,19 +251,38 @@ async function sit($: EngineInterface, server: string, answer: Json): Promise<Ou
     return { ok: false, why: 'unreachable' }
   }
   if (!(await take($, { server, code, key }, said, true))) {
-    return { ok: false, why: 'unreachable' }
+    // A seat was given, and this engine cannot play in it. It is given back
+    // at once, so that nobody is left across from a board that never opens.
+    await send($, server, 'DELETE', `/v1/rooms/${code}/seat`, key, null)
+
+    return { ok: false, why: (await hasGame($, fieldOf(said, 'game'))) ? 'unreachable' : 'unknown' }
   }
   watchRoom($)
 
   return { ok: true, code }
 }
 
-function refusalOf(status: number): Outcome {
+/**
+ * Whether this engine has the game of this id. A room may be of a game added
+ * since this copy of the mod was installed.
+ */
+async function hasGame($: EngineInterface, id: Json) {
+  const known = await ask<{ games: { id: string }[] }>($, { op: 'games' }).catch(() => null)
+
+  return known === null || known.games.some(game => game.id === id)
+}
+
+/**
+ * What a refusal means. A conflict is a room that is full, for someone who
+ * joins one; for someone who asks for a room or an opponent it is a game the
+ * server will not open, which is one it does not have.
+ */
+function refusalOf(status: number, isJoining: boolean): Outcome {
   if (status === 404) {
     return { ok: false, why: 'missing' }
   }
   if (status === 409) {
-    return { ok: false, why: 'full' }
+    return { ok: false, why: isJoining ? 'full' : 'unknown' }
   }
 
   return { ok: false, why: status === 429 || status === 503 ? 'busy' : 'unreachable' }
@@ -283,44 +307,68 @@ function newTicket() {
 }
 
 /**
- * Asks the server for a seat, at `path`, and takes the one it gives.
+ * Asks the server for a seat, at `path`, and takes the one it gives. `game`
+ * is the id of the game the seat is for, where the asker has a say: a room
+ * that is joined has its game already.
  *
  * One asking at a time. A click can reach this more than once before the
  * first answer is back, and each answer would otherwise be a seat: the
  * session would hold the last, and leave someone waiting across from each of
  * the others.
  */
-async function enter($: EngineInterface, server: string, path: string): Promise<Outcome> {
+async function enter(
+  $: EngineInterface,
+  server: string,
+  path: string,
+  game: string | null,
+  isJoining = false,
+): Promise<Outcome> {
   if (isEntering) {
     return { ok: false, why: 'already' }
   }
   isEntering = true
   try {
     await leaveRoom($)
-    const { status, answer } = await send($, server, 'POST', path, null, { ticket: newTicket() })
+    const asking: { [key: string]: Json } = { ticket: newTicket() }
+    if (game !== null && GAME.test(game)) {
+      asking.game = game
+    }
+    const { status, answer } = await send($, server, 'POST', path, null, asking)
 
-    return status === 201 ? await sit($, server, answer) : refusalOf(status)
+    return status === 201 ? await sit($, server, answer) : refusalOf(status, isJoining)
   } finally {
     isEntering = false
   }
 }
 
-/** Opens a room on `server` and seats this session in it. */
-export function openRoom($: EngineInterface, server: string): Promise<Outcome> {
-  return enter($, server, '/v1/rooms')
+/**
+ * Opens a room on `server` for the game of this id, and seats this session
+ * in it. With no game named, the server opens its first.
+ */
+export function openRoom(
+  $: EngineInterface,
+  server: string,
+  game: string | null,
+): Promise<Outcome> {
+  return enter($, server, '/v1/rooms', game)
 }
 
 /**
- * Seats this session across from anyone: whoever is waiting for an opponent,
- * or nobody yet. The wait is not for ever (`SEEK_FOR_MS`).
+ * Seats this session across from anyone who wants the game of this id:
+ * whoever is waiting for an opponent at it, or nobody yet. The wait is not
+ * for ever (`SEEK_FOR_MS`).
  */
-export function meetOpponent($: EngineInterface, server: string): Promise<Outcome> {
-  return enter($, server, '/v1/seats')
+export function meetOpponent(
+  $: EngineInterface,
+  server: string,
+  game: string | null,
+): Promise<Outcome> {
+  return enter($, server, '/v1/seats', game)
 }
 
-/** Seats this session in the room of this code. */
+/** Seats this session in the room of this code, at whatever game it is of. */
 export function joinRoom($: EngineInterface, server: string, code: string): Promise<Outcome> {
-  return enter($, server, `/v1/rooms/${code}/seats`)
+  return enter($, server, `/v1/rooms/${code}/seats`, null, true)
 }
 
 /** Plays the cell of this index, where the view says a press plays it. */

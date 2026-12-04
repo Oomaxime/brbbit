@@ -9,6 +9,7 @@
 
 import type { EngineInterface, RenderInput } from 'claude-code'
 
+import { isRuled, middleOf } from './layout'
 import type { MatchView } from './protocol'
 import { toneOf } from './theme'
 
@@ -29,7 +30,7 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
   // Where the focus ring starts when the band takes the keys: the center
   // while it is free, else the first free cell.
   const free = cells.flatMap((cell, index) => (cell.action === null ? [] : [index]))
-  const center = Math.floor(cells.length / 2)
+  const center = middleOf(view.board)
   const first = free.includes(center) ? center : free[0]
 
   // A cell is three columns wide, whatever stands on it.
@@ -63,13 +64,15 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
     )
   }
 
+  // A tall board has no rules, here as on the mod's own drawing: a line a row.
+  const hasRules = isRuled(view.board)
   const rule = Array.from({ length: cols }, () => '───').join('┼')
   const columns = Array.from({ length: cols }, (_, column) => column)
   const lines = Array.from({ length: rows }, (_, row) => row).flatMap(row => [
-    ...(row > 0 ? [<Text dimColor>{rule}</Text>] : []),
+    ...(hasRules && row > 0 ? [<Text dimColor>{rule}</Text>] : []),
     <Box>
       {columns.flatMap(column => [
-        ...(column > 0 ? [<Text dimColor>│</Text>] : []),
+        ...(hasRules && column > 0 ? [<Text dimColor>│</Text>] : []),
         cellOf(row * cols + column),
       ])}
     </Box>,

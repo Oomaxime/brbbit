@@ -54,9 +54,14 @@ reach a server more than once, sent again by whatever carries it; with a
 ticket it is given the one seat however often it arrives, and without one
 each arrival is a seat.
 
+A request for a room or for an opponent (the first two routes) may also carry
+`{ "game": "..." }`, the id of the game to play, as the engine names it:
+`tictactoe` or `fourinarow`. Without it the room is for the first game the
+engine has. A game it does not have is refused with a 409.
+
 `/v1/seats` is how two strangers meet. Whoever asks first is given a room of
-their own and waits in it; whoever asks next is seated across from them,
-provided they were heard from in the last few seconds. Neither learns
+their own and waits in it; whoever asks next for the same game is seated
+across from them, provided they were heard from in the last few seconds. Neither learns
 anything of the other but their moves.
 
 ## What it keeps, and its limits

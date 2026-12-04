@@ -2,7 +2,7 @@
 // runs, each knowing what a press on it means. `board.tsx` draws them and
 // asks which one the pointer is on; the tests ask where to point.
 
-import type { MatchView } from './protocol'
+import type { Board, Ghost, MatchView } from './protocol'
 import { toneOf } from './theme'
 
 /** A run of text on one row, and what a press on it means, if anything. */
@@ -27,6 +27,19 @@ export type Aim = {
 /** Blank columns between the board and the settings. */
 const GAP = 4
 
+/**
+ * Whether a board is drawn with a rule between its rows. A rule a row doubles
+ * the height: three rows of cells take seven lines above the prompt, which is
+ * what the band can give, and six would take thirteen. A taller board is
+ * drawn bare, a line a row, and the dots of its free cells say where they
+ * are.
+ */
+export const isRuled = (board: Board) => board.rows <= 3
+
+/** The cell a first arrow key lands on: the middle of the board. */
+export const middleOf = (board: Board) =>
+  Math.floor(board.rows / 2) * board.cols + Math.floor(board.cols / 2)
+
 // The middle cell is closed by lines on four sides: from one line's middle to
 // the next it spans four columns and two rows. An edge cell has no line on its
 // open side, so the lines run half a cell past it instead, which gives it the
@@ -37,12 +50,24 @@ const ruleOf = (cols: number) => `╶${Array.from({ length: cols }, () => '─�
 const stubsOf = (cols: number, stroke: string) =>
   `    ${Array.from({ length: cols - 1 }, () => stroke).join('   ')}    `
 
-const cellOf = (view: MatchView, index: number, aim: Aim): Part[] => {
+/**
+ * What a press on the cell aimed at would place, and where: on that cell, or
+ * on another, as a disc falls to the foot of its column. Nothing where no
+ * cell is aimed at, or a press on it would do nothing.
+ */
+const hintOf = (view: MatchView, aim: Aim): Ghost | null => {
+  const pointed = aim.hover?.startsWith('cell:') ? Number(aim.hover.slice('cell:'.length)) : null
+  const aimed = aim.cursor ?? pointed
+  const cell = aimed === null ? undefined : view.board.cells[aimed]
+
+  return cell !== undefined && cell.action !== null ? cell.ghost : null
+}
+
+const cellOf = (view: MatchView, index: number, aim: Aim, hint: Ghost | null): Part[] => {
   const { cells, cols } = view.board
   const cell = cells[index]
   const column = index % cols
   const id = cell !== undefined && cell.action !== null ? `cell:${index}` : undefined
-  const isAimedAt = (id !== undefined && id === aim.hover) || index === aim.cursor
   let core: Part = { text: ' · ', isDim: true }
 
   if (cell !== undefined && cell.glyph !== '') {
@@ -55,49 +80,67 @@ const cellOf = (view: MatchView, index: number, aim: Aim): Part[] => {
       // The arrow keys can stand on a taken cell: show where they are.
       isUnderlined: index === aim.cursor,
     }
-  } else if (cell?.ghost && id !== undefined && isAimedAt) {
-    // Aimed at: the mark a press would place, lighter than a mark that
-    // stands and stronger than one about to leave.
-    core = { text: ` ${cell.ghost.glyph} `, color: toneOf(cell.ghost.tone) }
+  } else if (hint !== null && hint.at === index) {
+    // Where a press on the cell aimed at would place its mark: lighter than
+    // a mark that stands and stronger than one about to leave.
+    core = { text: ` ${hint.glyph} `, color: toneOf(hint.tone) }
   }
 
+  // Between rules, an edge cell is a column wider on its open side.
+  const isWide = isRuled(view.board)
+
   return [
-    ...(column === 0 ? [{ text: ' ', id }] : []),
+    ...(isWide && column === 0 ? [{ text: ' ', id }] : []),
     { ...core, id },
-    ...(column === cols - 1 ? [{ text: ' ', id }] : []),
+    ...(isWide && column === cols - 1 ? [{ text: ' ', id }] : []),
   ]
 }
 
-const boardOf = (view: MatchView, aim: Aim): Part[][] => {
+/** The board's lines, and which of them are its first and last rows of cells. */
+const boardOf = (view: MatchView, aim: Aim): { lines: Part[][]; first: number; last: number } => {
   const { cells, cols } = view.board
-  const lines: Part[][] = [[{ text: stubsOf(cols, '╷'), isDim: true }]]
+  const hint = hintOf(view, aim)
+  const hasRules = isRuled(view.board)
+  const lines: Part[][] = hasRules ? [[{ text: stubsOf(cols, '╷'), isDim: true }]] : []
+  const first = lines.length
+  let last = first
 
-  for (let first = 0; first < cells.length; first += cols) {
-    if (first > 0) {
+  for (let start = 0; start < cells.length; start += cols) {
+    if (hasRules && start > 0) {
       lines.push([{ text: ruleOf(cols), isDim: true }])
     }
     const line: Part[] = []
     for (let column = 0; column < cols; column += 1) {
-      if (column > 0) {
+      if (hasRules && column > 0) {
         line.push({ text: '│', isDim: true })
       }
-      line.push(...cellOf(view, first + column, aim))
+      line.push(...cellOf(view, start + column, aim, hint))
     }
+    last = lines.length
     lines.push(line)
   }
-  lines.push([{ text: stubsOf(cols, '╵'), isDim: true }])
+  if (hasRules) {
+    lines.push([{ text: stubsOf(cols, '╵'), isDim: true }])
+  }
 
-  return lines
+  return { lines, first, last }
 }
 
-/** The settings as rows of words beside the cells, and the message near the foot. */
-const sideOf = (view: MatchView, hover: string | null, rows: number): Part[][] => {
+/**
+ * The settings as rows of words beside the cells, from the first row of
+ * them down, and the message beside the last.
+ */
+const sideOf = (
+  view: MatchView,
+  hover: string | null,
+  rows: number,
+  first: number,
+  last: number,
+): Part[][] => {
   const side: Part[][] = Array.from({ length: rows }, () => [])
 
-  // The first row of the board holds only strokes: the words start beside
-  // the first row of cells.
-  view.settings.slice(0, rows - 1).forEach((setting, row) => {
-    side[row + 1] = setting.options.flatMap((option, index) => {
+  view.settings.slice(0, last - first).forEach((setting, row) => {
+    side[first + row] = setting.options.flatMap((option, index) => {
       const id = `set:${setting.id}:${option.id}`
       const word: Part = {
         text: option.word,
@@ -110,9 +153,8 @@ const sideOf = (view: MatchView, hover: string | null, rows: number): Part[][] =
       return index > 0 ? [{ text: ' · ', isDim: true }, word] : [word]
     })
   })
-  // Beside the last row of cells.
-  if (view.message !== null && rows >= 2) {
-    side[rows - 2] = [
+  if (view.message !== null) {
+    side[last] = [
       { text: view.message.text, isBold: view.message.isStrong, isDim: !view.message.isStrong },
     ]
   }
@@ -122,10 +164,10 @@ const sideOf = (view: MatchView, hover: string | null, rows: number): Part[][] =
 
 /** Every row of the drawing, the board first and the settings beside it. */
 export function layoutOf(view: MatchView, aim: Aim): Part[][] {
-  const board = boardOf(view, aim)
-  const side = sideOf(view, aim.hover, board.length)
+  const { lines, first, last } = boardOf(view, aim)
+  const side = sideOf(view, aim.hover, lines.length, first, last)
 
-  return board.map((line, row) => [...line, { text: ' '.repeat(GAP) }, ...(side[row] ?? [])])
+  return lines.map((line, row) => [...line, { text: ' '.repeat(GAP) }, ...(side[row] ?? [])])
 }
 
 /** The id of the part at a column and row, or null where a press means nothing. */

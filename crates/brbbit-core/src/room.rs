@@ -273,8 +273,10 @@ pub fn watch(snapshot: &Snapshot) -> Result<MatchView, String> {
     };
 
     Ok(MatchView {
+        game: rules.info().id.to_owned(),
         board,
-        // No bot, so no level. The modes are the way back to it.
+        // No bot, so no level, and the game is the room's: it was chosen
+        // before the seat was taken. The modes are the way back to the bot.
         settings: vec![modes(None, true)],
         message,
         is_over: !matches!(view.status, Status::Playing { .. }),
@@ -514,6 +516,59 @@ mod tests {
         wire.as_object_mut().unwrap().remove("isOtherGone");
         let read = serde_json::from_value::<Snapshot>(wire).unwrap();
         assert!(!read.is_public && !read.is_other_gone);
+    }
+
+    #[test]
+    fn a_room_is_of_the_game_it_was_opened_for() {
+        let column = |index: u8| json!({ "column": index });
+        let mut room = Room::open(Some("fourinarow"), true, 1).unwrap();
+        room.join().unwrap();
+        room.press(0, column(3), 0).unwrap();
+        // A move of another game is no move of this one.
+        assert!(room.press(1, cell(4), 0).is_err());
+        room.press(1, column(3), 0).unwrap();
+
+        let mine = seen(&room, 0);
+        assert_eq!(mine.game, "fourinarow");
+        assert_eq!((mine.board.rows, mine.board.cols), (6, 7));
+        assert_eq!(
+            (
+                mine.board.cells[38].glyph.as_str(),
+                mine.board.cells[31].glyph.as_str()
+            ),
+            ("●", "○")
+        );
+        // Every column is open, and a press anywhere on one plays it.
+        assert_eq!(pressable(&mine), 42);
+        // The game is not to choose here: there is the way back to the bot,
+        // and nothing else.
+        let ids: Vec<_> = mine.settings.iter().map(|setting| setting.id).collect();
+        assert_eq!(ids, ["mode"]);
+        // The next game in the room is of the same game.
+        assert_eq!(seen(&full(), 0).game, "tictactoe");
+    }
+
+    #[test]
+    fn a_draw_is_said_to_both_seats() {
+        // One place left, top right, and no line to make there.
+        let pairs = |first: u8| -> Vec<u8> { (0..6).map(|level| (first + level) % 2).collect() };
+        let mut columns: Vec<Vec<u8>> = [0, 0, 1, 1, 0, 0, 1].map(pairs).into();
+        assert_eq!(columns[6].pop(), Some(0));
+        let mut room = Room::open(Some("fourinarow"), false, 1).unwrap();
+        room.join().unwrap();
+        room.state = json!({ "columns": columns, "toMove": 0, "winner": null });
+
+        room.press(0, json!({ "column": 6 }), 1000).unwrap();
+        for seat in 0..2 {
+            let over = seen(&room, seat);
+            assert!(over.is_over);
+            assert_eq!(text(&over), Some("Draw"));
+            assert!(over.message.unwrap().is_strong);
+        }
+        // The next game opens after it as after a win.
+        room.settle(1000 + u64::from(NEXT_PAUSE_MS), 7).unwrap();
+        assert!(!seen(&room, 1).is_over);
+        assert_eq!(pressable(&seen(&room, 1)), 42);
     }
 
     #[test]

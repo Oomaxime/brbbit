@@ -176,6 +176,8 @@ fn read<T: for<'de> Deserialize<'de>>(body: &Bytes) -> Result<T, Response> {
 /// What a request for a seat may say.
 #[derive(Deserialize)]
 struct Asking {
+    /// Which game to open a room for, or to meet someone at, by its id. The
+    /// first there is without it. A room that is joined has its game already.
     #[serde(default)]
     game: Option<String>,
     /// A name the asker gives this asking, of its own making. A request for
@@ -518,6 +520,35 @@ mod tests {
         assert_eq!(bob.body["snapshot"]["isFull"], true);
         assert_ne!(bob.body["key"], ann.body["key"]);
         assert_eq!(server.counts().0, 1);
+
+        // Someone who asks for another game is not seated with them, and
+        // waits for whoever asks for that one.
+        let four = r#"{"game":"fourinarow"}"#;
+        let cat = ask(&server, ANN, "POST", "/v1/seats", None, four).await;
+        assert_eq!(cat.body["snapshot"]["game"], "fourinarow");
+        assert_eq!(cat.body["snapshot"]["isFull"], false);
+        let dan = ask(&server, BOB, "POST", "/v1/seats", None, four).await;
+        assert_eq!(dan.body["snapshot"]["room"], cat.body["snapshot"]["room"]);
+        assert_eq!(dan.body["snapshot"]["isFull"], true);
+        assert_eq!(server.counts().0, 2);
+        // A friend's room is opened for the game named, and joined as it is.
+        let opened = ask(&server, ANN, "POST", "/v1/rooms", None, four).await;
+        assert_eq!(opened.body["snapshot"]["game"], "fourinarow");
+        let code = opened.body["snapshot"]["room"].as_str().unwrap().to_owned();
+        let seats = format!("/v1/rooms/{code}/seats");
+        let joined = ask(&server, BOB, "POST", &seats, None, "").await;
+        assert_eq!(joined.body["snapshot"]["game"], "fourinarow");
+        // A game the server does not have is refused, for a seat as for a room.
+        let unknown = ask(
+            &server,
+            BOB,
+            "POST",
+            "/v1/seats",
+            None,
+            r#"{"game":"chess"}"#,
+        )
+        .await;
+        assert_eq!(unknown.status, StatusCode::CONFLICT);
     }
 
     #[tokio::test]

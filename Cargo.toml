@@ -11,6 +11,11 @@ license = "MIT"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# The engine's tests play hundreds of games against its bots, which read far
+# ahead: without this they take minutes.
+[profile.dev.package.brbbit-core]
+opt-level = 2
+
 # The WebAssembly build ships inside each harness plugin: keep it small.
 [profile.release]
 opt-level = "s"

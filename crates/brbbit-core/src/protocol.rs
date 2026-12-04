@@ -155,6 +155,13 @@ mod tests {
     fn lists_the_games() {
         let reply = ask(json!({ "op": "games" }));
         assert_eq!(reply["games"][0]["id"], "tictactoe");
+        assert_eq!(
+            reply["games"][1],
+            json!({
+                "id": "fourinarow", "title": "Four in a Row", "word": "four in a row",
+                "players": 2, "hasBot": true,
+            })
+        );
     }
 
     #[test]
@@ -213,6 +220,50 @@ mod tests {
     }
 
     #[test]
+    fn a_host_changes_game_as_it_sets_anything_else() {
+        let opened = ask(json!({ "op": "open", "seed": 7 }));
+        assert_eq!(opened["view"]["game"], "tictactoe");
+        let games = opened["view"]["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|setting| setting["id"] == "game")
+            .unwrap();
+        assert_eq!(
+            games["options"][1],
+            json!({ "id": "fourinarow", "word": "four in a row", "isChosen": false })
+        );
+
+        // The option's id goes back as any other does.
+        let other = ask(json!({
+            "op": "choose", "match": opened["match"], "setting": "game", "option": "fourinarow",
+            "profile": opened["profile"], "seed": 3,
+        }));
+        assert_eq!(other["ok"], true);
+        assert_eq!(other["view"]["game"], "fourinarow");
+        assert_eq!(other["view"]["board"]["cols"], 7);
+        assert_eq!(other["profile"]["game"], "fourinarow");
+
+        // A press anywhere on a column drops a disc in it, and the view says
+        // on which cell it would land: the lowest free one.
+        let pressed = &other["view"]["board"]["cells"][3];
+        assert_eq!(pressed["action"], json!({ "column": 3 }));
+        assert_eq!(
+            pressed["ghost"],
+            json!({ "glyph": "●", "tone": 0, "at": 38 })
+        );
+        let dropped = ask(json!({
+            "op": "press", "match": other["match"], "action": pressed["action"],
+            "profile": other["profile"],
+        }));
+        assert_eq!(dropped["view"]["board"]["cells"][38]["glyph"], "●");
+
+        // A session that starts later opens the game that was chosen.
+        let later = ask(json!({ "op": "open", "profile": dropped["profile"] }));
+        assert_eq!(later["match"]["game"], "fourinarow");
+    }
+
+    #[test]
     fn a_room_is_drawn_from_what_its_server_said() {
         let said = json!({
             "room": "K7QF2M", "game": "tictactoe", "seat": 1, "revision": 3,
@@ -252,19 +303,19 @@ mod tests {
         };
 
         // Said nothing, or said no: one mode, and so none shown.
-        assert_eq!(ids(&ask(json!({ "op": "open" }))), ["level"]);
+        assert_eq!(ids(&ask(json!({ "op": "open" }))), ["level", "game"]);
         assert_eq!(
             ids(&ask(json!({ "op": "open", "online": false }))),
-            ["level"]
+            ["level", "game"]
         );
         assert_eq!(
             ids(&ask(json!({ "op": "open", "online": "yes" }))),
-            ["level"]
+            ["level", "game"]
         );
 
         // Said yes: the choice is on the board, and stays on it move after move.
         let opened = ask(json!({ "op": "open", "online": true }));
-        assert_eq!(ids(&opened), ["mode", "level"]);
+        assert_eq!(ids(&opened), ["mode", "level", "game"]);
         assert_eq!(
             opened["view"]["settings"][0]["options"][1],
             json!({ "id": "online", "word": "online", "isChosen": false })
@@ -273,7 +324,7 @@ mod tests {
         let pressed = ask(json!({
             "op": "press", "match": opened["match"], "action": action, "online": true,
         }));
-        assert_eq!(ids(&pressed), ["mode", "level"]);
+        assert_eq!(ids(&pressed), ["mode", "level", "game"]);
         // Choosing it is not asked of the engine: the host goes and finds a room.
         let chosen = ask(json!({
             "op": "choose", "match": pressed["match"], "setting": "mode", "option": "online",
@@ -331,6 +382,11 @@ mod tests {
                 "match": broken(json!({ "marks": [[42], []], "toMove": 0, "winner": null })),
             })
             .to_string(),
+            // A move of another game, and a game the engine does not have.
+            json!({ "op": "press", "match": opened["match"], "action": { "column": 3 } })
+                .to_string(),
+            json!({ "op": "choose", "match": opened["match"], "setting": "game", "option": "chess" })
+                .to_string(),
             json!({ "op": "choose", "match": opened["match"], "setting": "level", "option": "godlike" })
                 .to_string(),
         ] {

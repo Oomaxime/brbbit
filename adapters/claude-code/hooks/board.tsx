@@ -2,9 +2,10 @@
 // above the prompt.
 //
 // Drawing it here, and not with Buttons, decides what the pointer shows: the
-// mark a press would place, in the cell it is over. A Button can only invert
-// its label, which reads as a white bar across the cell. It also lets the
-// edge cells span what the middle one does.
+// mark a press would place, on the cell it would stand on, which is the cell
+// under the pointer or the foot of its column. A Button can only invert its
+// label, which reads as a white bar across the cell. It also lets the edge
+// cells span what the middle one does.
 //
 // It runs on the drawing thread, apart from the hooks module, and knows only
 // its props: the view the engine answered. A press is posted to the hooks
@@ -13,7 +14,7 @@
 
 import type { ClientModule } from 'claude-code'
 
-import { layoutOf, partAt } from './layout'
+import { layoutOf, middleOf, partAt } from './layout'
 import type { Aim } from './layout'
 import type { MatchView } from './protocol'
 
@@ -39,7 +40,7 @@ const Board: ClientModule<MatchView, Aim> = (view, surface) => {
   // board of nine cells or fewer a digit plays its cell, 1 at the top left.
   surface.onKey(event => {
     const { cells, cols } = view.board
-    const from = aim.cursor ?? Math.floor(cells.length / 2)
+    const from = aim.cursor ?? middleOf(view.board)
     const steps: Record<string, number> = { left: -1, right: 1, up: -cols, down: cols }
     const step = steps[event.key]
     const play = (index: number) => {

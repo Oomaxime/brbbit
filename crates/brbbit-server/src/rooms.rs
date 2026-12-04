@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 
 use brbbit_core::game::Player;
+use brbbit_core::games;
 use brbbit_core::room::{self, Room, Snapshot};
 use serde_json::Value;
 
@@ -147,9 +148,10 @@ fn new_key(draw: &mut dyn FnMut() -> u64) -> String {
 #[derive(Default)]
 pub struct Rooms {
     held: HashMap<String, Held>,
-    /// The room of whoever is waiting for anyone to play against, if someone
-    /// is. One is enough: the next person to ask is seated in it.
-    waiting: Option<String>,
+    /// For each game, by its id, the room of whoever is waiting for anyone
+    /// to play it against, if someone is. One a game is enough: the next
+    /// person to ask for that game is seated in it.
+    waiting: HashMap<&'static str, String>,
     /// The room each ticket was seated in. A request for a seat may reach the
     /// server more than once, sent again by whatever carries it: one that
     /// names its asking with a ticket is given the one seat however often it
@@ -162,7 +164,7 @@ impl Rooms {
     pub fn new(limits: Limits) -> Rooms {
         Rooms {
             held: HashMap::new(),
-            waiting: None,
+            waiting: HashMap::new(),
             tickets: HashMap::new(),
             limits,
         }
@@ -188,11 +190,9 @@ impl Rooms {
     }
 
     /// Seats whoever asked across from someone, whoever that is: in the room
-    /// of a person who is waiting, if one is, else in a new room where they
-    /// wait in turn.
-    ///
-    /// There is one game, and so one person waiting at most. With more games
-    /// there will be one a game.
+    /// of a person who is waiting to play the same game, if one is, else in a
+    /// new room where they wait in turn. `game` names the game, else it is
+    /// the first there is.
     pub fn meet(
         &mut self,
         game: Option<&str>,
@@ -204,7 +204,17 @@ impl Rooms {
             return Ok(seated);
         }
         let limits = self.limits;
-        if let Some(code) = self.waiting.take() {
+        // The game's own name for itself, so that what is kept is one of a
+        // few known words and never what a request wrote.
+        let wanted = match game {
+            Some(id) => {
+                games::find(id).ok_or_else(|| Refusal::Refused(format!("no game named {id:?}")))?
+            }
+            None => games::ALL[0],
+        }
+        .info()
+        .id;
+        if let Some(code) = self.waiting.remove(wanted) {
             // Still there: the room is held, has a seat free, and the one in
             // it has just been heard from.
             let is_there = self.held.get(&code).is_some_and(|held| {
@@ -218,8 +228,8 @@ impl Rooms {
             }
         }
 
-        let entered = self.open_as(game, true, ticket, now, draw)?;
-        self.waiting = Some(entered.snapshot.room.clone());
+        let entered = self.open_as(Some(wanted), true, ticket, now, draw)?;
+        self.waiting.insert(wanted, entered.snapshot.room.clone());
 
         Ok(entered)
     }
@@ -609,6 +619,49 @@ mod tests {
         assert!(!friends.snapshot.is_public);
         let stranger = rooms.meet(None, None, 0, &mut draw).unwrap();
         assert_ne!(stranger.snapshot.room, friends.snapshot.room);
+    }
+
+    #[test]
+    fn strangers_are_seated_together_only_for_the_same_game() {
+        let mut draw = counter();
+        let mut rooms = Rooms::default();
+        let four = Some("fourinarow");
+
+        // One waits for each game: neither is seated across from the other.
+        let first = rooms.meet(None, None, 0, &mut draw).unwrap();
+        let other = rooms.meet(four, None, 10, &mut draw).unwrap();
+        assert_eq!(first.snapshot.game, "tictactoe");
+        assert_eq!(other.snapshot.game, "fourinarow");
+        assert_ne!(other.snapshot.room, first.snapshot.room);
+        assert!(!first.snapshot.is_full && !other.snapshot.is_full);
+
+        // Whoever comes next is seated at the game they asked for, by its
+        // name or by saying nothing, which is the first game.
+        let third = rooms.meet(four, None, 20, &mut draw).unwrap();
+        assert_eq!(third.snapshot.room, other.snapshot.room);
+        assert!(third.snapshot.is_full);
+        let fourth = rooms.meet(Some("tictactoe"), None, 30, &mut draw).unwrap();
+        assert_eq!(fourth.snapshot.room, first.snapshot.room);
+        assert_eq!(rooms.count(), 2);
+        // They play it: a disc in a column, not a mark on a cell.
+        let code = other.snapshot.room.clone();
+        assert!(rooms
+            .press(&code, &other.key, cell(4), 40, &mut draw)
+            .is_err());
+        let played = rooms
+            .press(&code, &other.key, json!({ "column": 3 }), 40, &mut draw)
+            .unwrap();
+        assert_eq!(played.state["columns"][3], json!([0]));
+
+        // A game the engine does not have seats nobody, and keeps nothing.
+        assert!(matches!(
+            rooms.meet(Some("chess"), None, 50, &mut draw),
+            Err(Refusal::Refused(_))
+        ));
+        assert_eq!(rooms.count(), 2);
+        // A room opened for a friend is of the game asked for, too.
+        let friends = rooms.open(four, None, 60, &mut draw).unwrap();
+        assert_eq!(friends.snapshot.game, "fourinarow");
     }
 
     #[test]

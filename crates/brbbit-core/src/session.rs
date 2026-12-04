@@ -134,12 +134,16 @@ pub struct Match {
 }
 
 /// What a person keeps from one session to the next: how they like to play,
-/// and their score against the bot.
+/// what they last chose to play, and their score against the bot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
     pub mode: Mode,
     pub level: Level,
+    /// The game they last chose, by its id: the one their next session opens.
+    /// Nothing for someone who never chose.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game: Option<String>,
     /// The score against the bot in each game played, by the game's id.
     pub scores: BTreeMap<String, Score>,
 }
@@ -158,6 +162,7 @@ impl Default for Profile {
         Profile {
             mode: Mode::Bot,
             level: Level::Medium,
+            game: None,
             scores: BTreeMap::new(),
         }
     }
@@ -178,6 +183,9 @@ impl Profile {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchView {
+    /// Which game the board is of, by its id. A host that finds a person an
+    /// opponent far away asks for one at this game.
+    pub game: String,
     /// A cell carries an action only while a person may play it.
     pub board: Board,
     pub settings: Vec<Setting>,
@@ -237,28 +245,42 @@ pub struct Step {
     pub effects: Vec<Effect>,
 }
 
-/// A new game, in the mode and at the level of `profile`. After `last`, the
-/// first move goes to the next seat; with no `last`, to the person. `game`
-/// names which game to play, else the last one played if the engine still has
-/// it, else the first there is.
+/// A new game, in the mode and at the level of `profile`.
+///
+/// `game` names which game to play. Without it, it is the game of `last`,
+/// the match this one follows; with no `last`, the game the person last
+/// chose; and failing that, or where the engine no longer has the game, the
+/// first there is.
+///
+/// After a match of the same game the first move goes to the next seat. The
+/// first game of a game is the person's to open.
 pub fn open(
     last: Option<&Match>,
-    profile: Profile,
+    mut profile: Profile,
     game: Option<&str>,
     seed: u64,
 ) -> Result<Step, String> {
-    let played = last
-        .map(|last| last.game.as_str())
-        .filter(|id| games::find(id).is_some());
-    let id = game.or(played).unwrap_or(games::ALL[0].info().id);
-    let rules = rules_of(id)?;
+    let is_known = |id: &&str| games::find(id).is_some();
+    let played = last.map(|last| last.game.as_str()).filter(is_known);
+    let chosen = profile.game.as_deref().filter(is_known);
+    let id = game
+        .or(played)
+        .or(chosen)
+        .unwrap_or(games::ALL[0].info().id)
+        .to_owned();
+    let rules = rules_of(&id)?;
     let info = rules.info();
-    let first = last.map_or(PERSON, |last| {
-        (last.first % info.players + 1) % info.players
-    });
+    let first = match last {
+        Some(last) if last.game == id => (last.first % info.players + 1) % info.players,
+        _ => PERSON,
+    };
     let (state, view) = rules.new_game(Setup { first }, seed)?;
+    // A game asked for by name is a game chosen.
+    if game.is_some() {
+        profile.game = Some(id.clone());
+    }
     let current = Match {
-        game: id.to_owned(),
+        game: id,
         state,
         // A game with no bot is played between people, whatever the profile says.
         mode: if info.has_bot {
@@ -308,9 +330,9 @@ pub fn bot(current: Match, profile: Profile, seed: u64) -> Result<Step, String> 
 }
 
 /// Sets `setting` to `option`, both as [`MatchView::settings`] names them.
-/// A new level applies to the game in progress; a new mode starts a new game.
-/// Choosing what is already chosen changes nothing: the match keeps its
-/// revision.
+/// A new level applies to the game in progress; a new mode starts a new game,
+/// and so does another game. Choosing what is already chosen changes nothing:
+/// the match keeps its revision.
 pub fn choose(
     mut current: Match,
     setting: &str,
@@ -339,6 +361,13 @@ pub fn choose(
             }
             profile.mode = mode;
             open(Some(&current), profile, None, seed)
+        }
+        "game" => {
+            let id = games::find(option).ok_or_else(refuse)?.info().id;
+            if id == current.game {
+                return unchanged(current, profile);
+            }
+            open(Some(&current), profile, Some(id), seed)
         }
         "level" => {
             let level = Level::ALL
@@ -469,12 +498,36 @@ fn describe(current: &Match, view: View) -> MatchView {
         });
     }
 
+    // Last, so that the lines above it stand where they stood when there was
+    // one game, and where they stand in a room, which has no such line.
+    settings.extend(games(&current.game));
+
     MatchView {
+        game: current.game.clone(),
         board,
         settings,
         message,
         is_over,
     }
+}
+
+/// The games as a board offers them, where there is more than one: a choice
+/// of one is no choice. `chosen` is the id of the game on the board.
+fn games(chosen: &str) -> Option<Setting> {
+    let options: Vec<Choice> = games::ALL
+        .iter()
+        .map(|game| game.info())
+        .map(|info| Choice {
+            id: info.id,
+            word: info.word,
+            is_chosen: info.id == chosen,
+        })
+        .collect();
+
+    (options.len() > 1).then_some(Setting {
+        id: "game",
+        options,
+    })
 }
 
 #[cfg(test)]
@@ -652,7 +705,7 @@ mod tests {
                 .map(|setting| setting.id)
                 .collect()
         };
-        assert_eq!(ids(&step), ["mode", "level"]);
+        assert_eq!(ids(&step), ["mode", "level", "game"]);
         let words: Vec<_> = step.view.settings[0]
             .options
             .iter()
@@ -678,13 +731,13 @@ mod tests {
         };
         let opened = open(None, kept.clone(), None, 1).unwrap();
         assert_eq!(opened.current.mode, Mode::Bot);
-        assert_eq!(ids(&opened), ["mode", "level"]);
+        assert_eq!(ids(&opened), ["mode", "level", "game"]);
         assert_eq!(opened.profile, kept);
 
         // A game between two people that a host still holds is played to its
         // end with nothing to set, and the next one is against the bot.
         let local = local_game(&[0, 3, 1, 4]);
-        assert_eq!(ids(&local), ["mode"]);
+        assert_eq!(ids(&local), ["mode", "game"]);
         assert!(local.view.settings[0]
             .options
             .iter()
@@ -754,10 +807,10 @@ mod tests {
         let mut view = step.view;
         offline(&mut view);
         let ids: Vec<_> = view.settings.iter().map(|setting| setting.id).collect();
-        assert_eq!(ids, ["level"]);
+        assert_eq!(ids, ["level", "game"]);
         // Taking it out twice changes nothing more.
         offline(&mut view);
-        assert_eq!(view.settings.len(), 1);
+        assert_eq!(view.settings.len(), 2);
     }
 
     #[test]
@@ -824,7 +877,158 @@ mod tests {
             .filter(|option| option.is_chosen)
             .map(|option| option.word)
             .collect();
-        assert_eq!(chosen, ["bot", "medium"]);
+        assert_eq!(chosen, ["bot", "medium", "tic-tac-toe"]);
+    }
+
+    /// The words of the setting of this id, and which one is chosen.
+    fn offered(step: &Step, id: &str) -> Vec<(&'static str, bool)> {
+        let setting = step.view.settings.iter().find(|setting| setting.id == id);
+        setting.map_or_else(Vec::new, |setting| {
+            setting
+                .options
+                .iter()
+                .map(|option| (option.word, option.is_chosen))
+                .collect()
+        })
+    }
+
+    fn chosen(step: &Step, setting: &str, option: &str) -> Step {
+        choose(
+            step.current.clone(),
+            setting,
+            option,
+            step.profile.clone(),
+            5,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_game_is_chosen_among_the_words_beside_the_board() {
+        // Mid-game, with the bot to move: the choice is there all along.
+        let step = pressed(&fresh(), 4);
+        assert_eq!(
+            offered(&step, "game"),
+            [("tic-tac-toe", true), ("four in a row", false)]
+        );
+        assert_eq!(step.view.game, "tictactoe");
+        // The game on the board is no choice to keep: nobody made it.
+        assert_eq!(step.profile.game, None);
+
+        // Another game is a new game of it, at once, and the person's to open.
+        let other = chosen(&step, "game", "fourinarow");
+        assert_eq!(other.current.game, "fourinarow");
+        assert_eq!(other.view.game, "fourinarow");
+        assert_eq!((other.view.board.rows, other.view.board.cols), (6, 7));
+        assert_eq!(glyphs(&other), ".".repeat(42));
+        assert_eq!(other.current.first, PERSON);
+        assert_eq!(other.effects, []);
+        assert!(other.current.revision > step.current.revision);
+        assert_eq!(
+            offered(&other, "game"),
+            [("tic-tac-toe", false), ("four in a row", true)]
+        );
+        // The mode and the level are the person's, whatever the game.
+        assert_eq!(offered(&other, "level"), offered(&step, "level"));
+        assert_eq!(other.profile.game.as_deref(), Some("fourinarow"));
+
+        // It is played as the first was: a press, then the bot after a pause.
+        let dropped = press(
+            other.current.clone(),
+            json!({ "column": 3 }),
+            other.profile.clone(),
+        )
+        .unwrap();
+        assert_eq!(dropped.view.board.cells[38].glyph, "●");
+        assert_eq!(dropped.effects, [BOT_DUE]);
+        let answered = wake(dropped.current, BOT_DUE, dropped.profile, 7).unwrap();
+        assert_eq!(glyphs(&answered).matches('○').count(), 1);
+
+        // Choosing the game on the board changes nothing, and a game the
+        // engine does not have is refused.
+        let same = chosen(&answered, "game", "fourinarow");
+        assert_eq!(same.current, answered.current);
+        let asked = choose(
+            answered.current.clone(),
+            "game",
+            "chess",
+            answered.profile.clone(),
+            0,
+        );
+        assert!(asked.is_err());
+    }
+
+    #[test]
+    fn the_game_last_chosen_is_the_one_that_opens() {
+        let kept = chosen(&fresh(), "game", "fourinarow").profile;
+
+        // In a session that has played nothing yet.
+        let opened = open(None, kept.clone(), None, 1).unwrap();
+        assert_eq!(opened.current.game, "fourinarow");
+        // After a match, the next one is of the same game, whatever was
+        // chosen meanwhile in another session, and the first move changes
+        // hands as it does in any game.
+        let next = open(Some(&fresh().current), kept.clone(), None, 2).unwrap();
+        assert_eq!(next.current.game, "tictactoe");
+        assert_eq!(next.current.first, 1);
+        let again = open(Some(&opened.current), kept.clone(), None, 3).unwrap();
+        assert_eq!(
+            (again.current.game.as_str(), again.current.first),
+            ("fourinarow", 1)
+        );
+        // A game asked for by name is a choice like any other.
+        let named = open(None, kept.clone(), Some("tictactoe"), 4).unwrap();
+        assert_eq!(named.profile.game.as_deref(), Some("tictactoe"));
+
+        // A choice of a game that is gone opens the first game, and what an
+        // older version kept, with no choice in it, does too.
+        let gone = Profile {
+            game: Some("chess".into()),
+            ..Profile::default()
+        };
+        assert_eq!(open(None, gone, None, 1).unwrap().current.game, "tictactoe");
+        let older = Profile::read(Some(json!({ "mode": "bot", "level": "hard" })));
+        assert_eq!(older.game, None);
+        // Nobody who never chose has a choice written down for them.
+        let written = serde_json::to_value(fresh().profile).unwrap();
+        assert!(written.get("game").is_none());
+    }
+
+    #[test]
+    fn a_draw_against_the_bot_is_said_and_scored() {
+        // A board of four in a row with one place left, top right, and no
+        // line to make there: the person drops the last disc.
+        let pairs = |first: u8| -> Vec<u8> { (0..6).map(|level| (first + level) % 2).collect() };
+        let mut columns: Vec<Vec<u8>> = [0, 0, 1, 1, 0, 0, 1].map(pairs).into();
+        assert_eq!(columns[6].pop(), Some(0));
+        let step = Step {
+            current: Match {
+                game: "fourinarow".into(),
+                state: json!({ "columns": columns, "toMove": 0, "winner": null }),
+                ..fresh().current
+            },
+            ..fresh()
+        };
+
+        let over = press(step.current, json!({ "column": 6 }), step.profile).unwrap();
+        assert!(over.view.is_over);
+        assert_eq!(
+            over.view.message,
+            Some(Message {
+                text: "Draw".into(),
+                is_strong: true
+            })
+        );
+        assert_eq!(
+            score(&over),
+            Score {
+                wins: 0,
+                losses: 0,
+                draws: 1
+            }
+        );
+        // And the next game follows, as after any other.
+        assert_eq!(over.effects, [NEXT_DUE]);
     }
 
     #[test]

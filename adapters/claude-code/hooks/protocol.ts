@@ -4,7 +4,16 @@
 
 import type { Json } from '../types'
 
-export type Ghost = { glyph: string; tone: number }
+export type Ghost = {
+  glyph: string
+  tone: number
+  /**
+   * The cell it would stand on, by its place in the board's cells: the one
+   * pressed, or another where a piece does not stay where it is put, as a
+   * disc dropped in a column falls to the lowest free cell.
+   */
+  at: number
+}
 
 export type Cell = {
   /** What stands on the cell; empty for nothing. */
@@ -17,7 +26,7 @@ export type Cell = {
   highlight: boolean
   /** What pressing the cell sends back; null while a press would do nothing. */
   action: Json
-  /** The mark a press would place, to hint at under the pointer. */
+  /** What a press would place, to hint at while the cell is aimed at. */
   ghost: Ghost | null
 }
 
@@ -31,6 +40,8 @@ export type Setting = { id: string; options: Choice[] }
 export type Message = { text: string; isStrong: boolean }
 
 export type MatchView = {
+  /** Which game the board is of, by its id. */
+  game: string
   board: Board
   settings: Setting[]
   message: Message | null
