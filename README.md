@@ -66,6 +66,8 @@ left it.
 - `/brb` opens or closes the board by hand, even while Claude is working.
   `/brbbit` does the same.
 - `/brb off` takes the button away, and `/brb on` brings it back.
+- `/brb play` brings the button at once, whatever Claude is doing. It stays
+  until you click it, or until Claude is next done.
 
 A finished game starts the next one by itself, and the first move changes
 hands with every game.

@@ -584,6 +584,50 @@ test('with only a background agent at work, the prompt is left alone', async ($,
   await ui.unmount()
 })
 
+test('/brb play brings the button at once, until it is pressed or Claude is next done', async ($, on) => {
+  world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+
+  // At rest there is no button: it comes with a turn. Asked for, it is there.
+  expect(await drawn(ui)).toBeUndefined()
+  expect(await brb($, 'play')).toBe(
+    'The play button is above the prompt. Click it to open the board.',
+  )
+  expect(await drawn(ui)).toBe('play')
+  expect(await buttonOf(ui)).toBe('[ play ]')
+
+  // Pressed while Claude rests, it opens the board to stay. With the board
+  // up there is no button to bring, and none is left when the board closes.
+  await ui.pointer(PRESS)
+  expect(await drawn(ui)).toBe('board')
+  expect(await brb($, 'play')).toBe('The board is open. /brb closes it.')
+  await $.command.run(BRB)
+  expect(await drawn(ui)).toBeUndefined()
+
+  // Not pressed, it goes when Claude next hands the turn back, as the button
+  // that comes by itself does.
+  await brb($, 'play')
+  await $.session.state({ status: 'busy' })
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBe('play')
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBeUndefined()
+
+  // It comes where the game is not offered too, and goes the same way.
+  await $.command.run({ ...BRB, args: 'off' })
+  await $.session.state({ status: 'busy' })
+  await ui.redraw(WORKING.props)
+  expect(await drawn(ui)).toBeUndefined()
+  await brb($, 'play')
+  expect(await drawn(ui)).toBe('play')
+  await ui.redraw(BAND.props)
+  await $.session.state({ status: 'idle' })
+  expect(await drawn(ui)).toBeUndefined()
+  await ui.unmount()
+})
+
 test('a board opened with /brb while Claude rests stays until the next turn is over', async ($, on) => {
   world(on)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
