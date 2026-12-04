@@ -80,7 +80,13 @@ adapters/claude-code   the Claude Code mod
   hooks/board.tsx      the board the mod draws itself
   hooks/buttons.tsx    the same board with Buttons, where it cannot
 scripts/build.sh       builds engine.wasm and copies it into each adapter
+docs/adr               the decisions that shaped all this, one page each
 ```
+
+Why it is laid out so, and what else the project holds itself to, is in the
+[decision records](docs/adr/README.md): one page a decision. Read the one
+that covers what you are about to change, and add one when a change settles
+something that someone would otherwise undo without knowing what it was for.
 
 Three rules keep the project portable:
 

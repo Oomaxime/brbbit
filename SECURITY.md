@@ -61,8 +61,8 @@ someone has taken over, can show you a position the rules allow. It cannot put
 words of its own on your screen, and the mod could do nothing for it on your
 machine if it asked.
 
-The key travels over https, or to a server on your own machine. The mod
-refuses any other address.
+The key travels over https. The server's address is written in the mod, and
+a test fails if it is anything but an https address.
 
 ## What the game server keeps
 
