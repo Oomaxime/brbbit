@@ -24,6 +24,8 @@ laid out; these pages say why it is laid out so.
 | [0015](0015-a-view-any-board-game-can-be-drawn-from.md) | A view that any board game can be drawn from | 2026-12-04 |
 | [0016](0016-nothing-is-asked-at-install.md) | Nothing is asked at install: the server's address is in the code | 2026-12-04 |
 | [0017](0017-a-game-underway-comes-back-by-itself.md) | A game the person is in the middle of comes back by itself | 2026-12-04 |
+| [0018](0018-an-upright-board-is-a-rack-and-its-pieces-fall.md) | A board that stands upright is a rack, and its pieces fall | 2026-12-04 |
+| [0019](0019-a-command-is-not-a-turn.md) | A command is not a turn, and the mod is tried in a real session | 2026-12-04 |
 
 ## Where the first ones come from
 

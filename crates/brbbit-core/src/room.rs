@@ -531,13 +531,17 @@ mod tests {
         let mine = seen(&room, 0);
         assert_eq!(mine.game, "fourinarow");
         assert_eq!((mine.board.rows, mine.board.cols), (6, 7));
+        // Both discs are the same disc, told apart by the seat's tone.
         assert_eq!(
             (
                 mine.board.cells[38].glyph.as_str(),
-                mine.board.cells[31].glyph.as_str()
+                mine.board.cells[38].tone,
+                mine.board.cells[31].glyph.as_str(),
+                mine.board.cells[31].tone,
             ),
-            ("●", "○")
+            ("●", Some(0), "●", Some(1))
         );
+        assert!(mine.board.upright);
         // Every column is open, and a press anywhere on one plays it.
         assert_eq!(pressable(&mine), 42);
         // The game is not to choose here: there is the way back to the bot,

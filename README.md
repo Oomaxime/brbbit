@@ -17,8 +17,8 @@ place for the next turn.
     ╵   ╵
 ```
 
-It is drawn to pass for a part of Claude Code: no frame, no title, nothing to
-learn first.
+It is drawn to pass for a part of Claude Code: thin dim lines, no title,
+nothing to learn first.
 
 ## Install
 
@@ -103,19 +103,20 @@ holds its cell until that move is made.
 ### Four in a row
 
 ```
-    ╷   ╷   ╷   ╷   ╷   ╷
-  · │ · │ · │ · │ · │ · │ ·      bot · online
-  · │ · │ · │ · │ · │ · │ ·      easy · medium · hard
-  · │ · │ · │ ○ │ · │ · │ ·      tic-tac-toe · four in a row
-  · │ · │ ● │ ○ │ · │ · │ ·
-  · │ ○ │ ● │ ● │ ○ │ · │ ·
-  ● │ ○ │ ○ │ ● │ ● │ · │ ·
-    ╵   ╵   ╵   ╵   ╵   ╵
+╭───────────────────────╮
+│  ○  ○  ○  ○  ○  ○  ○  │    bot · online
+│  ○  ○  ○  ○  ○  ○  ○  │    easy · medium · hard
+│  ○  ○  ○  ●  ○  ○  ○  │    tic-tac-toe · four in a row
+│  ○  ○  ●  ●  ○  ○  ○  │
+│  ○  ●  ●  ●  ●  ○  ○  │
+│  ●  ●  ●  ●  ●  ○  ○  │
+╰───────────────────────╯
 ```
 
-Seven columns, six high. Click anywhere on a column and your disc falls to
-its lowest free place: the pointer shows where it will land. The first to line
-up four of their own wins, along a row, up a column or on a diagonal. A board
+A rack of seven columns, six high. Click anywhere on a column and your disc
+falls to its lowest free place: the pointer shows where it will land. Your
+discs are in one color and the other side's in another. The first to line up
+four of their own wins, along a row, up a column or on a diagonal. A board
 that fills with no such line is a draw.
 
 ## What it can do on your machine

@@ -50,6 +50,20 @@ cargo run --package brbbit-server            # the game server, on http://127.0.
 claude --plugin-dir adapters/claude-code     # play it: type /brb
 ```
 
+If BRBbit is also installed on your machine, both copies load and get in
+each other's way. Turn the installed one off for that session alone:
+
+```sh
+claude --settings '{"enabledPlugins":{"brbbit@brbbit":false}}' --plugin-dir adapters/claude-code
+```
+
+The mod's tests run it in Claude Code's test harness, which does what a test
+tells it and no more. Claude Code itself does more: it is busy for as long as
+a command runs, which once closed the board `/brb` had just opened while
+every test passed. So a test types a command with `typed`, which says busy
+and idle as Claude Code does, and a change to when the board or the button
+shows is tried in a real session before it is merged.
+
 ## How the code is laid out
 
 ```
@@ -70,6 +84,8 @@ crates/brbbit-server   the game server, for two people far apart
 adapters/claude-code   the Claude Code mod
   hooks/register.tsx   the wiring to Claude Code: when the button and the
                        board show
+  hooks/turn.ts        when Claude is at work: a turn, and not a command or
+                       a dialog
   hooks/play.tsx       the play button the mod draws itself
   hooks/offer.ts       what that button reads, for its two drawings
   hooks/session.ts     stores what the engine answers, waits when it asks
@@ -78,6 +94,8 @@ adapters/claude-code   the Claude Code mod
   hooks/shown.ts       puts the bot's board up, for the wiring and the room
   hooks/layout.ts      where everything stands in the drawing
   hooks/board.tsx      the board the mod draws itself
+  hooks/motion.ts      what moves on it: a piece that falls, a line that
+                       blinks
   hooks/buttons.tsx    the same board with Buttons, where it cannot
 scripts/build.sh       builds engine.wasm and copies it into each adapter
 docs/adr               the decisions that shaped all this, one page each
@@ -142,10 +160,12 @@ game can count on:
   what a press on it would place and on which cell (`ghost.at`): a disc
   dropped in a column shows at its foot, wherever the pointer is on the
   column.
-- **A board of any height is drawn.** The mod rules a board of three rows
-  both ways. A taller one keeps the rules between its columns and has none
-  between its rows, a line a row, so that six rows take eight lines above the
-  prompt and not thirteen (`hasRowRules` in `hooks/layout.ts`).
+- **A board that stands upright is drawn as a rack.** A game whose pieces
+  fall down a column says so (`upright` on its board). The mod then draws a
+  frame, a hole for a free cell and a line a row, so that six rows take eight
+  lines above the prompt and not thirteen, and shows a piece that has just
+  arrived falling to its place (`hooks/motion.ts`). Nothing in the mod asks
+  which game it is.
 
 What is not there yet, because no game has needed it:
 
@@ -161,6 +181,9 @@ What is not there yet, because no game has needed it:
   time or on positions visited.
 - **A different game in a room already open.** Two friends who want another
   game open another room.
+- **A tall board that lies flat.** A board that does not stand upright is
+  ruled both ways, two lines a row: seven lines for three rows, and far too
+  many for eight.
 
 If your game needs one of these, open an issue first: it is a design
 decision more than a patch.

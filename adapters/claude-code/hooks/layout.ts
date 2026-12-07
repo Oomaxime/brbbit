@@ -27,15 +27,6 @@ export type Aim = {
 /** Blank columns between the board and the settings. */
 const GAP = 4
 
-/**
- * Whether a board is drawn with a rule between its rows, as it always is
- * between its columns. A rule a row doubles the height: three rows of cells
- * take seven lines above the prompt, and six would take thirteen. A taller
- * board keeps the rules between its columns alone, a line a row, which is
- * also how a board reads where a piece falls down its column.
- */
-export const hasRowRules = (board: Board) => board.rows <= 3
-
 /** The cell a first arrow key lands on: the middle of the board. */
 export const middleOf = (board: Board) =>
   Math.floor(board.rows / 2) * board.cols + Math.floor(board.cols / 2)
@@ -44,13 +35,21 @@ export const middleOf = (board: Board) =>
 // the next it spans four columns and two rows. An edge cell has no line on its
 // open side, so the lines run half a cell past it instead, which gives it the
 // same span: a half-length stroke at each end of a rule, and a row of
-// half-height strokes above and below the board. Those strokes stand on a
-// board with no rule between its rows too: its columns run past its first
-// and last rows by as much.
+// half-height strokes above and below the board.
 const ruleOf = (cols: number) => `╶${Array.from({ length: cols }, () => '───').join('┼')}╴`
 
 const stubsOf = (cols: number, stroke: string) =>
   `    ${Array.from({ length: cols - 1 }, () => stroke).join('   ')}    `
+
+// A board that stands upright is drawn as the rack it is: a frame around it,
+// a hole where a cell is free, and no rule between its cells. Its top and its
+// foot are as wide as a row of cells, which is a column wider at each end.
+const rimOf = (cols: number, left: string, right: string) =>
+  `${left}${'─'.repeat(cols * 3 + 2)}${right}`
+
+const SIDE: Part = { text: '│', isDim: true }
+
+const faint = (text: string): Part[] => [{ text, isDim: true }]
 
 /**
  * What a press on the cell aimed at would place, and where: on that cell, or
@@ -66,11 +65,12 @@ const hintOf = (view: MatchView, aim: Aim): Ghost | null => {
 }
 
 const cellOf = (view: MatchView, index: number, aim: Aim, hint: Ghost | null): Part[] => {
-  const { cells, cols } = view.board
+  const { cells, cols, upright } = view.board
   const cell = cells[index]
   const column = index % cols
   const id = cell !== undefined && cell.action !== null ? `cell:${index}` : undefined
-  let core: Part = { text: ' · ', isDim: true }
+  // A free cell: a hole in a rack, a point on a board that lies flat.
+  let core: Part = { text: upright ? ' ○ ' : ' · ', isDim: true }
 
   if (cell !== undefined && cell.glyph !== '') {
     core = {
@@ -96,32 +96,36 @@ const cellOf = (view: MatchView, index: number, aim: Aim, hint: Ghost | null): P
   ]
 }
 
-/** The board's lines, and which of them are its first and last rows of cells. */
+/**
+ * The board's lines, and which of them are its first and last rows of cells.
+ *
+ * A board that lies flat is ruled both ways, which takes two lines a row:
+ * seven for three rows. A rack takes one, and its frame two more: eight for
+ * six rows, where rules would make thirteen.
+ */
 const boardOf = (view: MatchView, aim: Aim): { lines: Part[][]; first: number; last: number } => {
-  const { cells, cols } = view.board
+  const { cells, cols, upright } = view.board
   const hint = hintOf(view, aim)
-  const isRuledByRow = hasRowRules(view.board)
-  const lines: Part[][] = [[{ text: stubsOf(cols, '╷'), isDim: true }]]
-  const first = lines.length
-  let last = first
+  const rows = Array.from({ length: cells.length / cols }, (_, row) =>
+    Array.from({ length: cols }, (_, column) => cellOf(view, row * cols + column, aim, hint)),
+  )
+  const lines = upright
+    ? [
+        faint(rimOf(cols, '╭', '╮')),
+        ...rows.map(row => [SIDE, ...row.flat(), SIDE]),
+        faint(rimOf(cols, '╰', '╯')),
+      ]
+    : [
+        faint(stubsOf(cols, '╷')),
+        ...rows.flatMap((row, index) => [
+          ...(index > 0 ? [faint(ruleOf(cols))] : []),
+          row.flatMap((cell, column) => (column > 0 ? [SIDE, ...cell] : cell)),
+        ]),
+        faint(stubsOf(cols, '╵')),
+      ]
 
-  for (let start = 0; start < cells.length; start += cols) {
-    if (isRuledByRow && start > 0) {
-      lines.push([{ text: ruleOf(cols), isDim: true }])
-    }
-    const line: Part[] = []
-    for (let column = 0; column < cols; column += 1) {
-      if (column > 0) {
-        line.push({ text: '│', isDim: true })
-      }
-      line.push(...cellOf(view, start + column, aim, hint))
-    }
-    last = lines.length
-    lines.push(line)
-  }
-  lines.push([{ text: stubsOf(cols, '╵'), isDim: true }])
-
-  return { lines, first, last }
+  // Either way a line stands above the first row of cells and below the last.
+  return { lines, first: 1, last: lines.length - 2 }
 }
 
 /**

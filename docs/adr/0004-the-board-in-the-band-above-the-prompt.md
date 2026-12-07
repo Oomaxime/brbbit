@@ -1,6 +1,8 @@
 # 0004. The board lives in the band above the prompt, and is bare
 
-- Status: accepted
+- Status: accepted; "no frame" is amended by
+  [0018](0018-an-upright-board-is-a-rack-and-its-pieces-fall.md) for a board
+  that stands upright
 - Decided: 2026-12-01 and 2026-12-02
 - Recorded: 2026-12-04, after the fact
 

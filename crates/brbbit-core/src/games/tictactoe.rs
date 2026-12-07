@@ -191,6 +191,7 @@ impl Game for TicTacToe {
             board: Board {
                 rows: 3,
                 cols: 3,
+                upright: false,
                 cells,
             },
             caption,

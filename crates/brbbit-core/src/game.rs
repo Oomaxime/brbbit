@@ -63,6 +63,10 @@ pub struct View {
 pub struct Board {
     pub rows: u8,
     pub cols: u8,
+    /// Whether the board stands upright, as a rack does: a piece put in a
+    /// column falls to its lowest free cell. A host may draw it so, and show
+    /// the fall of a piece that has just arrived.
+    pub upright: bool,
     /// Row by row, `rows * cols` of them.
     pub cells: Vec<Cell>,
 }

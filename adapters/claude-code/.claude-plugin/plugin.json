@@ -1,6 +1,6 @@
 {
   "name": "brbbit",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "description": "A quick game in the band above the prompt, to play while Claude works.",
   "author": {
     "name": "The BRBbit contributors"

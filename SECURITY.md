@@ -12,8 +12,9 @@ BRBbit has two parts, and they are held to different rules.
   programs and reach the network. BRBbit reads no file and runs no program.
   Everything it may ask for is listed in
   [`adapters/claude-code/capabilities.json`](adapters/claude-code/capabilities.json):
-  a timer, its own command, its own state and storage, drawing, loading the
-  engine, and one way out to the network, which the next section describes.
+  the time and a timer, its own command, its own state and storage, drawing,
+  loading the engine, and one way out to the network, which the next section
+  describes.
   CI asks Claude Code's own validator what the mod uses and fails if anything
   is not on that list.
 
