@@ -16,7 +16,11 @@ pub const ROWS: usize = 6;
 /// How many in a line win.
 pub const LINE: usize = 4;
 
-const GLYPHS: [&str; 2] = ["●", "○"];
+/// Every disc is the same disc: the seat that holds it is told by its tone,
+/// the color a host gives each seat.
+const DISC: &str = "●";
+/// The two seats in words, for where no color can tell them apart.
+const NAMES: [&str; 2] = ["Player 1", "Player 2"];
 
 /// The four ways a line runs, as a step along the columns and up the column.
 const WAYS: [(isize, isize); 4] = [(1, 0), (0, 1), (1, 1), (1, -1)];
@@ -218,13 +222,13 @@ impl Game for FourInARow {
                 let is_open = !is_over && lands < ROWS;
 
                 Cell {
-                    glyph: owner.map_or("", |player| GLYPHS[player as usize]).into(),
+                    glyph: owner.map_or("", |_| DISC).into(),
                     tone: owner,
                     dim: false,
                     highlight: lined.contains(&(column, level)),
                     action: is_open.then(|| json!({ "column": column })),
                     ghost: is_open.then(|| Ghost {
-                        glyph: GLYPHS[state.to_move as usize].into(),
+                        glyph: DISC.into(),
                         tone: state.to_move,
                         at: cell_of(column, lands) as u16,
                     }),
@@ -235,14 +239,14 @@ impl Game for FourInARow {
         let (status, caption) = match state.winner {
             Some(winner) => (
                 Status::Won { winner },
-                format!("{} wins", GLYPHS[winner as usize]),
+                format!("{} wins", NAMES[winner as usize]),
             ),
             None if is_over => (Status::Draw, "Draw".to_owned()),
             None => (
                 Status::Playing {
                     to_move: state.to_move,
                 },
-                format!("{} to move", GLYPHS[state.to_move as usize]),
+                format!("{} to move", NAMES[state.to_move as usize]),
             ),
         };
 
@@ -251,6 +255,8 @@ impl Game for FourInARow {
             board: Board {
                 rows: ROWS as u8,
                 cols: COLS as u8,
+                // A rack: where a disc lands is not where it is put.
+                upright: true,
                 cells,
             },
             caption,
@@ -723,7 +729,7 @@ mod tests {
             let cell = &view.board.cells[row * COLS + 3];
             assert_eq!(cell.action, Some(json!({ "column": 3 })));
             let ghost = cell.ghost.as_ref().unwrap();
-            assert_eq!((ghost.glyph.as_str(), ghost.tone, ghost.at), ("○", 1, 31));
+            assert_eq!((ghost.glyph.as_str(), ghost.tone, ghost.at), ("●", 1, 31));
         }
         // An empty column takes it on the floor.
         assert_eq!(view.board.cells[0].ghost.as_ref().unwrap().at, 35);

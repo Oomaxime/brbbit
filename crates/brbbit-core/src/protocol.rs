@@ -242,6 +242,7 @@ mod tests {
         assert_eq!(other["ok"], true);
         assert_eq!(other["view"]["game"], "fourinarow");
         assert_eq!(other["view"]["board"]["cols"], 7);
+        assert_eq!(other["view"]["board"]["upright"], true);
         assert_eq!(other["profile"]["game"], "fourinarow");
 
         // A press anywhere on a column drops a disc in it, and the view says

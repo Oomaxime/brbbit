@@ -5,11 +5,12 @@
 //
 // It shows the same view as `board.tsx`, with what a Button allows: under the
 // pointer a Button inverts its label, where the mod's own drawing shows the
-// mark a press would place.
+// mark a press would place. And nothing moves here: a piece is drawn where
+// it rests.
 
 import type { EngineInterface, RenderInput } from 'claude-code'
 
-import { hasRowRules, middleOf } from './layout'
+import { middleOf } from './layout'
 import type { MatchView } from './protocol'
 import { toneOf } from './theme'
 
@@ -25,7 +26,9 @@ const WIDE = 36
 
 export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, view: MatchView) {
   const { Box, Button, Text } = $.ui.resolve(e)
-  const { cells, cols, rows } = view.board
+  const { cells, cols, rows, upright } = view.board
+  // A free cell: a hole in a rack, a point on a board that lies flat.
+  const empty = upright ? ' ○ ' : ' · '
 
   // Where the focus ring starts when the band takes the keys: the center
   // while it is free, else the first free cell.
@@ -48,13 +51,13 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
             autoFocus={index === first ? true : undefined}
             onPress={heard}
           >
-            {' · '}
+            {empty}
           </Button>
         )
       }
 
       // Not to press right now: the bot is to move, or the game is over.
-      return <Text dimColor>{' · '}</Text>
+      return <Text dimColor>{empty}</Text>
     }
 
     return (
@@ -64,20 +67,31 @@ export function drawButtons($: EngineInterface, e: RenderInput<'AbovePrompt'>, v
     )
   }
 
-  // A tall board has rules between its columns alone, here as on the mod's
-  // own drawing: a line a row.
-  const isRuledByRow = hasRowRules(view.board)
+  // A board that lies flat is ruled both ways. One that stands upright is a
+  // rack, here as on the mod's own drawing: a frame, and a line a row.
   const rule = Array.from({ length: cols }, () => '───').join('┼')
+  const rim = '─'.repeat(cols * 3)
+  const side = <Text dimColor>│</Text>
   const columns = Array.from({ length: cols }, (_, column) => column)
-  const lines = Array.from({ length: rows }, (_, row) => row).flatMap(row => [
-    ...(isRuledByRow && row > 0 ? [<Text dimColor>{rule}</Text>] : []),
-    <Box>
-      {columns.flatMap(column => [
-        ...(column > 0 ? [<Text dimColor>│</Text>] : []),
-        cellOf(row * cols + column),
-      ])}
-    </Box>,
-  ])
+  const lined = Array.from({ length: rows }, (_, row) => row)
+  const lines = upright
+    ? [
+        <Text dimColor>{`╭${rim}╮`}</Text>,
+        ...lined.map(row => (
+          <Box>
+            {side}
+            {columns.map(column => cellOf(row * cols + column))}
+            {side}
+          </Box>
+        )),
+        <Text dimColor>{`╰${rim}╯`}</Text>,
+      ]
+    : lined.flatMap(row => [
+        ...(row > 0 ? [<Text dimColor>{rule}</Text>] : []),
+        <Box>
+          {columns.flatMap(column => [...(column > 0 ? [side] : []), cellOf(row * cols + column)])}
+        </Box>,
+      ])
 
   return (
     <Box flexDirection={e.props.bodyColumns >= WIDE ? 'row' : 'column'} columnGap={4}>

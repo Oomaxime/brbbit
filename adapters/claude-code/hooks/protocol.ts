@@ -30,7 +30,16 @@ export type Cell = {
   ghost: Ghost | null
 }
 
-export type Board = { rows: number; cols: number; cells: Cell[] }
+export type Board = {
+  rows: number
+  cols: number
+  /**
+   * Whether the board stands upright, as a rack does: a piece put in a column
+   * falls to its lowest free cell.
+   */
+  upright: boolean
+  cells: Cell[]
+}
 
 export type Choice = { id: string; word: string; isChosen: boolean }
 

@@ -1,6 +1,7 @@
 # 0015. A view that any board game can be drawn from
 
-- Status: accepted
+- Status: accepted; its drawing of a tall board is superseded by
+  [0018](0018-an-upright-board-is-a-rack-and-its-pieces-fall.md)
 - Decided: 2026-12-04, in 0.4.0 and 0.4.1
 - Recorded: 2026-12-04, after the fact
 

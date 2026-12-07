@@ -1,6 +1,9 @@
 // The board as a region this mod draws and hit-tests itself, in the band
 // above the prompt.
 //
+// It is also the one drawing that moves: a piece falls down a rack, a line
+// just made blinks (`motion.ts`). A Button cannot.
+//
 // Drawing it here, and not with Buttons, decides what the pointer shows: the
 // mark a press would place, on the cell it would stand on, which is the cell
 // under the pointer or the foot of its column. A Button can only invert its
@@ -8,20 +11,54 @@
 // cells span what the middle one does.
 //
 // It runs on the drawing thread, apart from the hooks module, and knows only
-// its props: the view the engine answered. A press is posted to the hooks
-// module by the id of the part pressed (`cell:4`, `set:level:hard`), and the
-// hooks module asks the engine what follows.
+// its props, the view the engine answered, and what it kept of the view
+// before. A press is posted to the hooks module by the id of the part pressed
+// (`cell:4`, `set:level:hard`), and the hooks module asks the engine what
+// follows.
 
 import type { ClientModule } from 'claude-code'
 
 import { layoutOf, middleOf, partAt } from './layout'
 import type { Aim } from './layout'
+import { FRAME_MS, STILL, follow, inMotion, step } from './motion'
+import type { Motion } from './motion'
 import type { MatchView } from './protocol'
 
-const Board: ClientModule<MatchView, Aim> = (view, surface) => {
+/** What the drawing keeps from one call to the next. */
+type Kept = { aim: Aim; motion: Motion }
+
+const Board: ClientModule<MatchView, Kept> = (view, surface) => {
   const { Box, Text } = surface.elements
-  const aim = surface.state ?? { hover: null, cursor: null }
-  const lines = layoutOf(view, aim)
+  const kept = surface.state ?? { aim: { hover: null, cursor: null }, motion: STILL }
+  const motion = follow(kept.motion, view, surface.isMotionReduced)
+  const now = motion === kept.motion ? kept : { ...kept, motion }
+  const { aim } = now
+  // Laid out as it shows, a falling piece where it has got to. What a press
+  // means is the view's, and does not move.
+  const lines = layoutOf(inMotion(view, motion), aim)
+
+  if (surface.state === undefined) {
+    // One clock for as long as the board is up: it moves what is in motion a
+    // frame on, and does nothing the rest of the time.
+    surface.every(FRAME_MS, () => {
+      const current = surface.state
+
+      if (current !== undefined) {
+        const next = step(current.motion)
+
+        if (next !== current.motion) {
+          surface.setState({ ...current, motion: next })
+        }
+      }
+    })
+  }
+  if (now !== surface.state) {
+    surface.setState(now)
+  }
+
+  // The clock may have moved a piece since this call: the aim goes into what
+  // is kept now, not into what was kept then.
+  const aimAt = (next: Aim) => surface.setState({ ...(surface.state ?? now), aim: next })
 
   surface.onPointer(event => {
     const target = event.type === 'leave' ? null : partAt(lines, event.x, event.y)
@@ -31,7 +68,7 @@ const Board: ClientModule<MatchView, Aim> = (view, surface) => {
     }
     // The pointer takes over from the arrow keys.
     if (target !== aim.hover || aim.cursor !== null) {
-      surface.setState({ hover: target, cursor: null })
+      aimAt({ hover: target, cursor: null })
     }
   })
 
@@ -54,7 +91,7 @@ const Board: ClientModule<MatchView, Aim> = (view, surface) => {
       const staysInRow = Math.abs(step) !== 1 || Math.floor(to / cols) === Math.floor(from / cols)
 
       if (to >= 0 && to < cells.length && staysInRow) {
-        surface.setState({ hover: null, cursor: to })
+        aimAt({ hover: null, cursor: to })
       }
     } else if (event.key === 'return' || event.key === ' ') {
       if (aim.cursor !== null) {

@@ -939,10 +939,22 @@ mod tests {
             other.profile.clone(),
         )
         .unwrap();
-        assert_eq!(dropped.view.board.cells[38].glyph, "●");
+        let mine = &dropped.view.board.cells[38];
+        assert_eq!((mine.glyph.as_str(), mine.tone), ("●", Some(PERSON)));
+        // The board stands upright, which is how a host knows to draw a
+        // rack and to let the disc fall.
+        assert!(dropped.view.board.upright);
         assert_eq!(dropped.effects, [BOT_DUE]);
         let answered = wake(dropped.current, BOT_DUE, dropped.profile, 7).unwrap();
-        assert_eq!(glyphs(&answered).matches('○').count(), 1);
+        // The bot's disc is the same disc: its tone says whose it is.
+        assert_eq!(glyphs(&answered).matches('●').count(), 2);
+        let tones = answered
+            .view
+            .board
+            .cells
+            .iter()
+            .filter_map(|cell| cell.tone);
+        assert_eq!(tones.filter(|tone| *tone != PERSON).count(), 1);
 
         // Choosing the game on the board changes nothing, and a game the
         // engine does not have is refused.

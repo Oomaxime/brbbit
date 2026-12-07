@@ -41,10 +41,12 @@
 // The mod is never handed a prompt, an answer or a tool call. To know that
 // Claude is working it hears `session.state`, which says busy, waiting or
 // idle and nothing else, and reads `isWorking`, which each drawing is told.
+// Neither is a turn by itself: a command makes the session busy too, and
+// `./turn.ts` tells the two apart.
 // The events that carry the conversation (`turn.*`, `prompt.*`, `tool.*` and
 // the like) are named under `never` in `../capabilities.json`, and the check
-// fails if the mod hears one: a mod that may one day reach the network, to
-// play against someone, should have nothing to tell.
+// fails if the mod hears one: a mod that reaches the network, to play
+// against someone, should have nothing to tell.
 //
 // On a terminal and in the desktop app the mod draws the button and the board
 // itself (`./play.tsx`, `./board.tsx`) and hears the pointer; where a surface
@@ -59,6 +61,7 @@ import { drawButtons } from './buttons'
 import { ask } from './engine'
 import { sizeOf } from './layout'
 import { PLAY_COLUMNS, WORD } from './offer'
+import { commandBegins, commandEnds, heard, isRunning } from './turn'
 import {
   codeFrom,
   finishAfterThisGame,
@@ -100,12 +103,10 @@ const isOffered = atom({ plugin: 'brbbit', key: 'isAuto' } as const, true)
  */
 const isPlayAsked = atom({ plugin: 'brbbit', key: 'isPlayAsked' } as const, false)
 
-// Module variables: a hot reload starts them over, and Claude Code then says
-// again what the session is doing, which sets them right.
-let isIdle = true
 /**
  * Whether a turn was running when the mod last drew something: each drawing
- * is told, and nothing else here is.
+ * is told (`./turn.ts` says when that is to be believed). A module variable:
+ * a hot reload starts it over, and the next drawing sets it right.
  */
 let isTurnRunning = false
 /**
@@ -217,6 +218,53 @@ const openFromButton = async ($: EngineInterface) => {
     await update($, isOpenForTurn, () => true)
   } else {
     await update($, isOpenedByHand, () => true)
+  }
+}
+
+/**
+ * Claude has handed the turn back: what was there for the turn goes with it.
+ */
+const handBack = async ($: EngineInterface) => {
+  // A button that was asked for goes with the turn, as the other does.
+  await update($, isPlayAsked, () => false)
+
+  if (!(await read($, isOffered))) {
+    // With the button taken away, the board is the person's to close: one
+    // opened to stay stays. One opened for the turn went with the turn,
+    // and comes back with the next as it does below.
+    const now = await gameIn($)
+    await update($, isOpenForTurn, was => was && now !== null && isUnderway(now.view))
+  } else if ((await roomIn($)) !== null) {
+    // Claude has handed everything back, and someone is at the other end
+    // of the board: the game is not cut short. It goes on to its end, and
+    // the board steps aside then. From here the seat alone keeps the board
+    // up, so that it goes when the seat is given up.
+    await update($, isOpenedByHand, () => false)
+    await update($, isOpenForTurn, () => false)
+    await finishAfterThisGame($)
+  } else {
+    // Claude has handed everything back: the board steps aside, the game
+    // stays. A game the person is in the middle of comes back by itself
+    // with the next turn: it stays open for the turn, and there is none
+    // for now. Any other waits behind the button, as a board nobody has
+    // touched does, and one the person closed.
+    //
+    // Whether the turn was still running a moment ago is not asked: the
+    // band may have heard of its end before this hook did.
+    const wasUp = await isOnScreen($, true)
+    const now = await gameIn($)
+    const comesBack = wasUp && now !== null && isUnderway(now.view)
+
+    await close($)
+    await update($, isOpenForTurn, () => comesBack)
+    // Worth a word only to someone who played during this turn, and once.
+    if (wasUp && movesPlayed() > 0 && now !== null && !now.view.isOver) {
+      $.ui.toast(
+        comesBack
+          ? 'Claude is done. Your game comes back with the next turn.'
+          : 'Claude is done. Your game keeps its place.',
+      )
+    }
   }
 }
 
@@ -343,7 +391,15 @@ export const register: Register = on => {
   })
 
   // Typed as its alias `/brbbit`, it is still heard under its name.
-  on('command.run', { command: 'brb' }, ($, e) => runCommand($, e))
+  on('command.run', { command: 'brb' }, async ($, e) => {
+    // Claude Code is busy while the command runs, and that is no turn.
+    const wasAtRest = commandBegins()
+    try {
+      return await runCommand($, e)
+    } finally {
+      await commandEnds($, wasAtRest)
+    }
+  })
 
   on('ui.message', async ($, e, next) => {
     const pressed =
@@ -371,56 +427,16 @@ export const register: Register = on => {
 
   // What the session is doing, and nothing of what is said in it.
   on('session.state', async ($, e, next) => {
-    const wasIdle = isIdle
-    isIdle = e.status === 'idle'
-    // A button that was asked for goes with the turn, as the other does.
-    if (isIdle && !wasIdle) {
-      await update($, isPlayAsked, () => false)
+    // A turn, and not a command of the mod's or a dialog (`./turn.ts`).
+    const turn = await heard($, e.status)
+
+    if (turn === 'began') {
+      forgetMoves()
+      // Back at work: a game against someone goes on after this one.
+      await goOnPlaying($)
     }
-
-    if (!isIdle) {
-      if (wasIdle) {
-        forgetMoves()
-        // Back at work: a game against someone goes on after this one.
-        await goOnPlaying($)
-      }
-    } else if (!(await read($, isOffered))) {
-      // With the button taken away, the board is the person's to close: one
-      // opened to stay stays. One opened for the turn went with the turn,
-      // and comes back with the next as it does below.
-      const now = await gameIn($)
-      await update($, isOpenForTurn, was => was && now !== null && isUnderway(now.view))
-    } else if ((await roomIn($)) !== null) {
-      // Claude has handed everything back, and someone is at the other end
-      // of the board: the game is not cut short. It goes on to its end, and
-      // the board steps aside then. From here the seat alone keeps the board
-      // up, so that it goes when the seat is given up.
-      await update($, isOpenedByHand, () => false)
-      await update($, isOpenForTurn, () => false)
-      await finishAfterThisGame($)
-    } else {
-      // Claude has handed everything back: the board steps aside, the game
-      // stays. A game the person is in the middle of comes back by itself
-      // with the next turn: it stays open for the turn, and there is none
-      // for now. Any other waits behind the button, as a board nobody has
-      // touched does, and one the person closed.
-      //
-      // Whether the turn was still running a moment ago is not asked: the
-      // band may have heard of its end before this hook did.
-      const wasUp = await isOnScreen($, true)
-      const now = await gameIn($)
-      const comesBack = wasUp && now !== null && isUnderway(now.view)
-
-      await close($)
-      await update($, isOpenForTurn, () => comesBack)
-      // Worth a word only to someone who played during this turn, and once.
-      if (!wasIdle && wasUp && movesPlayed() > 0 && now !== null && !now.view.isOver) {
-        $.ui.toast(
-          comesBack
-            ? 'Claude is done. Your game comes back with the next turn.'
-            : 'Claude is done. Your game keeps its place.',
-        )
-      }
+    if (turn === 'ended') {
+      await handBack($)
     }
 
     return next(e)
@@ -430,7 +446,7 @@ export const register: Register = on => {
     // What the board shows: the room this session has a seat in, else the
     // game against the bot.
     const now = (await roomIn($)) ?? (await gameIn($))
-    isTurnRunning = e.props.isWorking
+    isTurnRunning = await isRunning($, e.props.isWorking)
 
     // A survey has the band while it asks; the game waits behind it.
     if (e.props.hasSurvey) {
